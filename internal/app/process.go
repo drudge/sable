@@ -395,7 +395,7 @@ func (process *process) applyConfiguration(reloadContext context.Context, active
 	if err := serverLogWorkerChange(active.ServerLog, candidate.ServerLog); err != nil {
 		return err
 	}
-	if active.Security != candidate.Security {
+	if !securityMatchesIgnoringPasskeys(active.Security, candidate.Security) {
 		return errors.New("security settings require a controlled restart")
 	}
 	if process.scheduledBackups != nil {
@@ -839,4 +839,12 @@ func (process *process) shutdown(restartRequested bool) error {
 		return errors.Join(ErrRestartRequested, shutdownError)
 	}
 	return shutdownError
+}
+
+// securityMatchesIgnoringPasskeys reports whether two security sections differ
+// only in passkeys_disabled. The web server reads that switch live, so turning
+// passkeys on or off never needs a restart; every other field still does.
+func securityMatchesIgnoringPasskeys(active, candidate config.Security) bool {
+	active.PasskeysDisabled, candidate.PasskeysDisabled = false, false
+	return active == candidate
 }

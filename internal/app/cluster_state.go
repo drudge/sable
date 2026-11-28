@@ -265,6 +265,7 @@ func (replicator *clusterStateReplicator) Capture(ctx context.Context) ([]byte, 
 		OIDC:             replicatedOIDC(active.OIDC),
 		PasskeysDisabled: active.Security.PasskeysDisabled,
 		DHCP:             replicatedDHCP(active.DHCP),
+		Devices:          &clusterDevices{Clients: slices.Clone(active.Clients)},
 	}
 	if replicator.dnsProviderCredentials != nil {
 		for _, provider := range active.DynamicDNS.ProviderNames() {
@@ -376,6 +377,9 @@ func (replicator *clusterStateReplicator) Apply(ctx context.Context, contents []
 	}
 	if runtimeConfiguration.Devices == nil {
 		activeConfiguration.Devices = nil
+	}
+	if runtimeConfiguration.MCP == nil {
+		activeConfiguration.MCP = nil
 	}
 	activeZones := replicator.zones.Current().Zones
 	activeAuthorization := store.AuthorizationState{}
