@@ -58,7 +58,12 @@ type User struct {
 	DisplayName  string
 	Email        string
 	PasswordHash string
+	// LoginAllowed reports an account that is not disabled and holds a role
+	// with console access.
 	LoginAllowed bool
+	// Disabled reports an account an administrator turned off. Only the
+	// lookup by email address fills it in.
+	Disabled bool
 	// PasswordLogin reports whether a password may be used to sign in as this
 	// account. A federated account that never had a password has it cleared,
 	// and so does anyone who deliberately moved to passkeys or single sign-on.

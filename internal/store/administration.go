@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,7 +151,7 @@ SELECT EXISTS (SELECT 1 FROM sable_roles WHERE name = `+store.placeholder(1)+`),
 
 func (store *Store) ListSessions(ctx context.Context, now time.Time) ([]auth.Session, error) {
 	rows, err := store.database.QueryContext(ctx, `
-SELECT SUBSTR(sessions.token_hash, 1, 12), users.id, users.username, sessions.created_at, sessions.expires_at
+SELECT SUBSTR(sessions.token_hash, 1, `+strconv.Itoa(auth.SessionHashPrefixLength)+`), users.id, users.username, sessions.created_at, sessions.expires_at
 FROM sable_sessions AS sessions
 JOIN sable_users AS users ON users.id = sessions.user_id
 WHERE sessions.expires_at > `+store.placeholder(1)+`
@@ -564,17 +565,25 @@ GROUP BY roles.built_in`, roleID).Scan(&builtIn, &users)
 	return err
 }
 
+// RevokeSession deletes the one session whose token hash starts with
+// hashPrefix. A prefix matching more than one is refused and nothing is
+// deleted.
 func (store *Store) RevokeSession(ctx context.Context, hashPrefix string) error {
-	result, err := store.database.ExecContext(ctx,
-		"DELETE FROM sable_sessions WHERE token_hash LIKE "+store.placeholder(1), hashPrefix+"%")
-	if err != nil {
-		return fmt.Errorf("revoke session: %w", err)
-	}
-	deleted, _ := result.RowsAffected()
-	if deleted != 1 {
-		return auth.ErrNotFound
-	}
-	return nil
+	return store.withTx(ctx, "session revoke", func(transaction *sql.Tx) error {
+		result, err := transaction.ExecContext(ctx,
+			"DELETE FROM sable_sessions WHERE SUBSTR(token_hash, 1, "+strconv.Itoa(len(hashPrefix))+") = "+store.placeholder(1), hashPrefix)
+		if err != nil {
+			return fmt.Errorf("revoke session: %w", err)
+		}
+		deleted, _ := result.RowsAffected()
+		switch {
+		case deleted == 0:
+			return auth.ErrNotFound
+		case deleted > 1:
+			return errors.New("session identifier matches more than one session")
+		}
+		return nil
+	})
 }
 
 func (store *Store) DeleteAPIToken(ctx context.Context, tokenID int64) error {

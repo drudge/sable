@@ -316,6 +316,36 @@ func TestFederatedLoginLinksByVerifiedEmailOnce(t *testing.T) {
 	}
 }
 
+// A disabled account is not signed in by email link, and nothing about it is
+// changed: no identity attached, no profile overwritten.
+func TestFederatedLoginRefusesToLinkADisabledAccount(t *testing.T) {
+	store := newFakeStore()
+	existing := store.addUser("nick", "nick@example.com", "Administrator")
+	existing.Disabled = true
+	store.usersByID[existing.ID] = existing
+	service := newFederatedService(t, store)
+
+	identity := FederatedIdentity{Subject: "subject-1", Username: "nick", Email: "nick@example.com", EmailVerified: true}
+	if _, err := service.FederatedLogin(context.Background(), identity, defaultPolicy(), "10.0.0.1", "test"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("federated sign-in = %v, want ErrForbidden", err)
+	}
+	if len(store.linked) != 0 {
+		t.Fatalf("linked %v to a disabled account", store.linked)
+	}
+}
+
+func TestSessionHashPrefixMustNameOneSession(t *testing.T) {
+	t.Parallel()
+	for prefix, want := range map[string]bool{
+		"0123456789ab": true, "": false, "%": false, "0123456789a": false,
+		"0123456789abc": false, "0123456789A_": false, "0123456789a%": false,
+	} {
+		if got := validSessionHashPrefix(prefix); got != want {
+			t.Errorf("validSessionHashPrefix(%q) = %v, want %v", prefix, got, want)
+		}
+	}
+}
+
 // Anyone who can set their own email address at the provider could otherwise
 // claim any account by naming its address.
 func TestFederatedLoginRefusesToLinkAnUnverifiedEmail(t *testing.T) {

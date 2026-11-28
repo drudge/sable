@@ -206,6 +206,13 @@ func (service *Service) resolveFederatedUser(
 		existing, lookupErr := service.store.UserByEmail(ctx, identity.Email)
 		switch {
 		case lookupErr == nil:
+			// A disabled account is not signed in, so it is not linked or
+			// updated either. One without console access yet goes on: the
+			// roles this sign-in grants are checked after reconciliation.
+			if existing.Disabled {
+				service.audit(ctx, &existing.ID, ActionFederatedDenied, clientIP, userAgent, "account cannot sign in")
+				return User{}, ErrForbidden
+			}
 			if err := service.store.LinkIdentity(ctx, policy.Provider, identity.Subject, policy.Issuer, existing.ID, now); err != nil {
 				service.audit(ctx, &existing.ID, "auth.federated.link.failed", clientIP, userAgent, err.Error())
 				return User{}, ErrInvalidCredential

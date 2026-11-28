@@ -621,14 +621,33 @@ func (service *Service) RevokeSession(ctx context.Context, principal Principal, 
 	if !ok {
 		return errors.New("administration store is unavailable")
 	}
-	if hashPrefix == "" {
-		return errors.New("session identifier is required")
+	if !validSessionHashPrefix(hashPrefix) {
+		return errors.New("session identifier is invalid")
 	}
 	err := store.RevokeSession(ctx, hashPrefix)
 	if err == nil {
 		service.audit(ctx, &principal.UserID, "session.revoke", clientIP, userAgent, "session="+hashPrefix)
 	}
 	return err
+}
+
+// SessionHashPrefixLength is how much of a session's token hash the console
+// shows and sends back to name it.
+const SessionHashPrefixLength = 12
+
+// validSessionHashPrefix reports a prefix that names one session: exactly
+// SessionHashPrefixLength lowercase hex digits, the way ListSessions shows it.
+// Anything shorter, or with LIKE wildcards in it, could match every session.
+func validSessionHashPrefix(prefix string) bool {
+	if len(prefix) != SessionHashPrefixLength {
+		return false
+	}
+	for _, character := range prefix {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (service *Service) RevokeAPIToken(ctx context.Context, principal Principal, tokenID int64, clientIP, userAgent string) error {

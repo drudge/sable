@@ -432,7 +432,7 @@ func (store *Store) UserByUsername(ctx context.Context, username string) (auth.U
 	err := store.database.QueryRowContext(
 		ctx,
 		`SELECT users.id, users.username, profiles.display_name, profiles.email, users.password_hash,
-       profiles.password_login, EXISTS (
+       profiles.password_login, COALESCE(profiles.disabled, FALSE) = FALSE AND EXISTS (
     SELECT 1 FROM sable_user_roles AS memberships
     JOIN sable_role_grants AS grants ON grants.role_id = memberships.role_id
     WHERE memberships.user_id = users.id AND grants.surface = `+store.placeholder(1)+`
