@@ -303,25 +303,35 @@ func New(
 	return server, nil
 }
 
-func (server *Server) health(writer http.ResponseWriter, _ *http.Request) {
+// health answers liveness checks. Anyone gets the status and the instance ID,
+// which a restart watches change. The build, configuration revision, and
+// traffic figures go only to a caller allowed to read metrics, since they say
+// which version is running and how the network uses it.
+func (server *Server) health(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	snapshot := server.config.Current()
 	payload := struct {
-		Status     string          `json:"status"`
-		InstanceID string          `json:"instance_id"`
-		Version    version.Info    `json:"version"`
-		Revision   uint64          `json:"config_revision"`
-		Stats      dnsserver.Stats `json:"stats"`
-		QueryLog   querylog.Stats  `json:"query_log"`
-	}{
-		Status:     "ok",
-		InstanceID: server.instanceID,
-		Version:    version.Current(),
-		Revision:   snapshot.Revision,
-		Stats:      server.history.totals(time.Now(), server.stats.Stats()),
-		QueryLog:   server.queryLog.Stats(),
+		Status     string           `json:"status"`
+		InstanceID string           `json:"instance_id"`
+		Version    *version.Info    `json:"version,omitzero"`
+		Revision   uint64           `json:"config_revision,omitzero"`
+		Stats      *dnsserver.Stats `json:"stats,omitzero"`
+		QueryLog   *querylog.Stats  `json:"query_log,omitzero"`
+	}{Status: "ok", InstanceID: server.instanceID}
+	if server.healthDetailAllowed(request) {
+		build := version.Current()
+		stats := server.history.totals(time.Now(), server.stats.Stats())
+		queryLog := server.queryLog.Stats()
+		payload.Version, payload.Revision, payload.Stats, payload.QueryLog = &build, server.config.Current().Revision, &stats, &queryLog
 	}
 	writeJSON(writer, http.StatusOK, payload)
+}
+
+func (server *Server) healthDetailAllowed(request *http.Request) bool {
+	if !server.securityEnabled {
+		return true
+	}
+	principal, err := server.authenticateRequest(request)
+	return err == nil && auth.HasPermission(principal, auth.PermissionMetricsRead)
 }
 
 func (server *Server) policyAPI(writer http.ResponseWriter, _ *http.Request) {

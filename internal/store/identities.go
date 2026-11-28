@@ -20,7 +20,7 @@ func (store *Store) UserByIdentity(ctx context.Context, provider, subject string
 	err := store.database.QueryRowContext(
 		ctx,
 		`SELECT users.id, users.username, profiles.display_name, profiles.email, users.password_hash,
-       profiles.password_login, COALESCE(profiles.avatar_etag, ''), EXISTS (
+       profiles.password_login, COALESCE(profiles.avatar_etag, ''), COALESCE(profiles.disabled, FALSE) = FALSE AND EXISTS (
     SELECT 1 FROM sable_user_roles AS memberships
     JOIN sable_role_grants AS grants ON grants.role_id = memberships.role_id
     WHERE memberships.user_id = users.id AND grants.surface = `+store.placeholder(1)+`
@@ -56,7 +56,7 @@ func (store *Store) UserByEmail(ctx context.Context, email string) (auth.User, e
 	err := store.database.QueryRowContext(
 		ctx,
 		`SELECT users.id, users.username, profiles.display_name, profiles.email, users.password_hash,
-       profiles.password_login, EXISTS (
+       profiles.password_login, COALESCE(profiles.disabled, FALSE), COALESCE(profiles.disabled, FALSE) = FALSE AND EXISTS (
     SELECT 1 FROM sable_user_roles AS memberships
     JOIN sable_role_grants AS grants ON grants.role_id = memberships.role_id
     WHERE memberships.user_id = users.id AND grants.surface = `+store.placeholder(1)+`
@@ -65,7 +65,7 @@ FROM sable_users AS users
 JOIN sable_user_profiles AS profiles ON profiles.user_id = users.id
 WHERE LOWER(profiles.email) = `+store.placeholder(2),
 		auth.SurfaceWeb, normalized,
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Email, &user.PasswordHash, &user.PasswordLogin, &user.LoginAllowed)
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Email, &user.PasswordHash, &user.PasswordLogin, &user.Disabled, &user.LoginAllowed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, auth.ErrNotFound
 	}

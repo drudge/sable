@@ -86,7 +86,7 @@ func newSSOTestServer(t *testing.T, provider *fakeSSO) *Server {
 // state cookie the browser would carry.
 func startSignIn(t *testing.T, server *Server, returnTo string) (*http.Response, *http.Cookie) {
 	t.Helper()
-	token, err := server.preAuthTokens.issue()
+	token, err := server.preAuthTokens.issue("192.0.2.1")
 	if err != nil {
 		t.Fatalf("issue form token: %v", err)
 	}

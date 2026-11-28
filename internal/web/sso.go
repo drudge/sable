@@ -122,7 +122,7 @@ func (server *Server) startSSO(writer http.ResponseWriter, request *http.Request
 		)
 		return
 	}
-	key, err := server.ssoStateStore.issue(started)
+	key, err := server.ssoStateStore.issue(requestClientIP(request), started)
 	if err != nil {
 		server.logger.Error("store single sign-on state", "error", err)
 		server.renderAuthPage(writer, request, false, "Sign-in is temporarily unavailable.", http.StatusInternalServerError)
