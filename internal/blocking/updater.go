@@ -59,6 +59,10 @@ type Updater struct {
 // when none is stored.
 var ErrAbuseCHKeyMissing = errors.New("an abuse.ch Auth-Key is required; add one in Settings → Blocking")
 
+// ErrAbuseCHKeyHost is returned for a list URL that asks for the abuse.ch
+// Auth-Key anywhere but abuse.ch's own HTTPS API.
+var ErrAbuseCHKeyHost = errors.New("the abuse.ch Auth-Key is only sent to https://" + abuseCHKeyHost)
+
 func NewUpdater(baseDirectory string) *Updater {
 	return &Updater{
 		baseDirectory: baseDirectory,
@@ -88,6 +92,10 @@ func (updater *Updater) SetAbuseCHKey(lookup func(context.Context) string) {
 func (updater *Updater) requestURL(ctx context.Context, source RemoteSource) (string, string, error) {
 	if !NeedsAbuseCHKey(source.URL) {
 		return source.URL, "", nil
+	}
+	// Validation refuses these too; this covers a hand-edited sable.toml.
+	if !AbuseCHKeyAllowed(source.URL) {
+		return "", "", fmt.Errorf("download block list %q: %w", source.Name, ErrAbuseCHKeyHost)
 	}
 	lookup, _ := updater.abuseCHKey.Load().(func(context.Context) string)
 	key := ""
