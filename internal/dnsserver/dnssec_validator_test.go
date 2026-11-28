@@ -725,7 +725,10 @@ func TestDNSSECResponseProofFollowsCNAMEForNODATA(t *testing.T) {
 		NextDomain: "z.secure.demo.",
 		TypeBitMap: []uint16{dns.TypeA, dns.TypeRRSIG, dns.TypeNSEC},
 	}}
-	if err := validateResponseProof(response, response.Question[0]); err != nil {
+	signers := map[validationRRSetKey]string{
+		{owner: "target.secure.demo.", recordType: dns.TypeNSEC, class: dns.ClassINET}: "secure.demo.",
+	}
+	if err := validateResponseProof(response, response.Question[0], signers); err != nil {
 		t.Fatalf("validateResponseProof() = %v", err)
 	}
 }
@@ -757,7 +760,7 @@ func TestDNSSECVerifyWithKeysRejectsUnknownSignatureKey(t *testing.T) {
 	record := validatorA("www.secure.demo.", "192.0.2.10")
 	signature := signValidatorRRSet(t, now, zone, []dns.RR{record})
 	signature.KeyTag++
-	if err := validator.verifyWithKeys([]dns.RR{record}, []*dns.RRSIG{signature}, []*dns.DNSKEY{zone.key}); err == nil {
+	if err := validator.verifyWithKeys(context.Background(), []dns.RR{record}, []*dns.RRSIG{signature}, []*dns.DNSKEY{zone.key}); err == nil {
 		t.Fatal("verifyWithKeys() accepted an unknown RRSIG key tag")
 	}
 }

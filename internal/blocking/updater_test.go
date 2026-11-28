@@ -3,9 +3,11 @@ package blocking
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,20 +137,27 @@ func TestUpdaterRestoresEveryListWhenActivationFails(t *testing.T) {
 	}
 }
 
+// recordingTransport answers every request with a one-line hosts file and
+// remembers the last URL it was asked for.
+type recordingTransport struct{ requested *url.URL }
+
+func (transport *recordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.requested = request.URL
+	return &http.Response{
+		StatusCode: http.StatusOK, Request: request, Header: make(http.Header),
+		Body: io.NopCloser(strings.NewReader("0.0.0.0 malware.example\n")),
+	}, nil
+}
+
 func TestUpdaterFillsInTheAbuseCHKeyAndKeepsItOutOfErrors(t *testing.T) {
 	t.Parallel()
 
 	const key = "s3cret/key"
-	var requested string
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requested = request.URL.EscapedPath()
-		_, _ = writer.Write([]byte("0.0.0.0 malware.example\n"))
-	}))
-	defer server.Close()
-
+	transport := &recordingTransport{}
 	root := t.TempDir()
-	source := RemoteSource{Name: "URLhaus", URL: server.URL + "/v2/files/exports/" + AbuseCHKeyPlaceholder + "/hostfile.txt", Path: "urlhaus.txt"}
+	source := RemoteSource{Name: "URLhaus", URL: URLhausKeyedURL, Path: "urlhaus.txt"}
 	updater := NewUpdater(root)
+	updater.client.Transport = transport
 	if err := updater.Download(context.Background(), source); !errors.Is(err, ErrAbuseCHKeyMissing) {
 		t.Fatalf("Download() without a key = %v, want ErrAbuseCHKeyMissing", err)
 	}
@@ -157,8 +166,11 @@ func TestUpdaterFillsInTheAbuseCHKeyAndKeepsItOutOfErrors(t *testing.T) {
 	if err := updater.Download(context.Background(), source); err != nil {
 		t.Fatal(err)
 	}
-	if want := "/v2/files/exports/s3cret%2Fkey/hostfile.txt"; requested != want {
-		t.Fatalf("requested %q, want %q", requested, want)
+	if transport.requested == nil || transport.requested.Host != abuseCHKeyHost {
+		t.Fatalf("requested %v, want host %s", transport.requested, abuseCHKeyHost)
+	}
+	if got, want := transport.requested.EscapedPath(), "/v2/files/exports/s3cret%2Fkey/hostfile.txt"; got != want {
+		t.Fatalf("requested %q, want %q", got, want)
 	}
 
 	updater.client.Transport = failingDownloadTransport{errors.New("connection refused")}
@@ -171,5 +183,41 @@ func TestUpdaterFillsInTheAbuseCHKeyAndKeepsItOutOfErrors(t *testing.T) {
 		if strings.Contains(message, "s3cret") {
 			t.Fatalf("the abuse.ch key leaked into %q", message)
 		}
+	}
+}
+
+// A list someone points at their own server must never receive the key, even
+// when it reached sable.toml without passing validation.
+func TestUpdaterSendsTheAbuseCHKeyOnlyToAbuseCH(t *testing.T) {
+	t.Parallel()
+
+	for _, address := range []string{
+		"https://attacker.example/" + AbuseCHKeyPlaceholder,
+		"http://urlhaus-api.abuse.ch/v2/files/exports/" + AbuseCHKeyPlaceholder + "/hostfile.txt",
+		"https://urlhaus-api.abuse.ch.attacker.example/" + AbuseCHKeyPlaceholder,
+		"https://urlhaus-api.abuse.ch:8443/" + AbuseCHKeyPlaceholder,
+		"https://user@urlhaus-api.abuse.ch/" + AbuseCHKeyPlaceholder,
+		"https://attacker.example/?u=https://urlhaus-api.abuse.ch/" + AbuseCHKeyPlaceholder,
+	} {
+		transport := &recordingTransport{}
+		updater := NewUpdater(t.TempDir())
+		updater.client.Transport = transport
+		updater.SetAbuseCHKey(func(context.Context) string { return "s3cret" })
+		err := updater.Download(context.Background(), RemoteSource{Name: "List", URL: address, Path: "list.txt"})
+		if !errors.Is(err, ErrAbuseCHKeyHost) {
+			t.Errorf("Download(%q) = %v, want ErrAbuseCHKeyHost", address, err)
+		}
+		if transport.requested != nil {
+			t.Errorf("Download(%q) sent a request to %v", address, transport.requested)
+		}
+		if err := ValidateURL(address); !errors.Is(err, ErrAbuseCHKeyHost) {
+			t.Errorf("ValidateURL(%q) = %v, want ErrAbuseCHKeyHost", address, err)
+		}
+	}
+	if err := ValidateURL(URLhausKeyedURL); err != nil {
+		t.Fatalf("ValidateURL(URLhausKeyedURL) = %v", err)
+	}
+	if err := ValidateURL("https://URLHAUS-API.abuse.ch/v2/files/exports/" + AbuseCHKeyPlaceholder + "/hostfile.txt"); err != nil {
+		t.Fatalf("ValidateURL with an upper-case host = %v", err)
 	}
 }
