@@ -99,7 +99,7 @@ func (options Options) withDefaults() Options {
 		options.APIBaseURL = defaultAPIBaseURL
 	}
 	if options.Client == nil {
-		options.Client = outbound.HTTPClient(options.Resolver, downloadTimeout)
+		options.Client = outbound.HTTPClient(options.Resolver, downloadTimeout, outbound.Anywhere)
 	}
 	if options.Output == nil {
 		options.Output = io.Discard

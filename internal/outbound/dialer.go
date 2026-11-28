@@ -31,15 +31,18 @@ type Resolver interface {
 
 // Dialer opens TCP connections, resolving host names through Resolver first
 // and through the host's resolver when Resolver fails or has no addresses.
+// Every address it connects to must pass its Policy.
 type Dialer struct {
 	Resolver Resolver
 	dialer   net.Dialer
 }
 
-// NewDialer returns a Dialer that resolves through resolver. A nil resolver
-// leaves resolution to the host.
-func NewDialer(resolver Resolver) *Dialer {
-	return &Dialer{Resolver: resolver, dialer: net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}}
+// NewDialer returns a Dialer that resolves through resolver and connects only
+// where policy allows. A nil resolver leaves resolution to the host.
+func NewDialer(resolver Resolver, policy Policy) *Dialer {
+	return &Dialer{Resolver: resolver, dialer: net.Dialer{
+		Timeout: dialTimeout, KeepAlive: 30 * time.Second, Control: policy.control,
+	}}
 }
 
 // DialContext connects to address on network, as net.Dialer.DialContext does.
@@ -112,13 +115,13 @@ func usable(addresses []netip.Addr, network string) []netip.Addr {
 }
 
 // HTTPClient returns a client like http.DefaultClient whose connections resolve
-// through resolver, with timeout bounding each request. A nil resolver returns
-// a plain client that resolves through the host.
-func HTTPClient(resolver Resolver, timeout time.Duration) *http.Client {
-	if resolver == nil {
-		return &http.Client{Timeout: timeout}
-	}
+// through resolver and reach only what policy allows, with timeout bounding
+// each request. A nil resolver leaves resolution to the host.
+//
+// A proxy named in the environment is still used, as it is everywhere else,
+// and then the policy applies to the proxy rather than to what is behind it.
+func HTTPClient(resolver Resolver, timeout time.Duration, policy Policy) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = NewDialer(resolver).DialContext
+	transport.DialContext = NewDialer(resolver, policy).DialContext
 	return &http.Client{Transport: transport, Timeout: timeout}
 }

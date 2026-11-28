@@ -80,6 +80,12 @@ type unifiSyncer struct {
 
 	mu     sync.Mutex
 	status unifi.Status
+
+	// controller is the client the sync keeps between runs, built from
+	// controllerOptions (controllerInventory).
+	controllerMu      sync.Mutex
+	controller        unifiInventoryReader
+	controllerOptions unifi.Options
 }
 
 func newUniFiSyncer(
@@ -200,18 +206,67 @@ func (syncer *unifiSyncer) Inventory(ctx context.Context, settings config.UniFi)
 	if !found || !credentials.Configured() {
 		return unifi.Inventory{}, errors.New("UniFi controller credentials are not configured")
 	}
-	reader, err := syncer.newReader(unifi.Options{
+	// The wizard may be trying settings that are not saved yet, so it gets a
+	// client of its own rather than replacing the one the sync keeps.
+	reader, err := syncer.newReader(controllerOptions(settings, credentials))
+	if err != nil {
+		return unifi.Inventory{}, err
+	}
+	defer closeController(reader)
+	return reader.Inventory(ctx)
+}
+
+func controllerOptions(settings config.UniFi, credentials unifi.Credentials) unifi.Options {
+	return unifi.Options{
 		ControllerURL:      settings.ControllerURL,
 		Site:               settings.Site,
 		Credentials:        credentials,
 		CAFile:             settings.CAFile,
 		InsecureSkipVerify: settings.Insecure,
 		Timeout:            settings.RequestTimeout(),
-	})
-	if err != nil {
-		return unifi.Inventory{}, err
 	}
-	return reader.Inventory(ctx)
+}
+
+// closeController lets go of a controller client's idle connections, for the
+// clients that hold any.
+func closeController(reader unifiInventoryReader) {
+	if closer, ok := reader.(interface{ Close() }); ok {
+		closer.Close()
+	}
+}
+
+// controllerInventory reads the controller through the client the sync keeps
+// between runs, so connections and the login session carry over instead of a
+// new transport being left behind on every run. The client is rebuilt when
+// the settings change, and after a failed run in case it is what broke (a
+// replaced CA file, say).
+func (syncer *unifiSyncer) controllerInventory(ctx context.Context, options unifi.Options) (unifi.Inventory, error) {
+	syncer.controllerMu.Lock()
+	if syncer.controller == nil || syncer.controllerOptions != options {
+		if syncer.controller != nil {
+			closeController(syncer.controller)
+			syncer.controller = nil
+		}
+		reader, err := syncer.newReader(options)
+		if err != nil {
+			syncer.controllerMu.Unlock()
+			return unifi.Inventory{}, err
+		}
+		syncer.controller, syncer.controllerOptions = reader, options
+	}
+	reader := syncer.controller
+	syncer.controllerMu.Unlock()
+
+	inventory, err := reader.Inventory(ctx)
+	if err != nil {
+		syncer.controllerMu.Lock()
+		if syncer.controller == reader {
+			closeController(reader)
+			syncer.controller = nil
+		}
+		syncer.controllerMu.Unlock()
+	}
+	return inventory, err
 }
 
 // PutCredentials seals new controller credentials in the vault, replacing
@@ -284,18 +339,7 @@ func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniF
 	if !found || !credentials.Configured() {
 		return unifi.Plan{}, 0, errors.New("UniFi controller credentials are not configured")
 	}
-	reader, err := syncer.newReader(unifi.Options{
-		ControllerURL:      settings.ControllerURL,
-		Site:               settings.Site,
-		Credentials:        credentials,
-		CAFile:             settings.CAFile,
-		InsecureSkipVerify: settings.Insecure,
-		Timeout:            settings.RequestTimeout(),
-	})
-	if err != nil {
-		return unifi.Plan{}, 0, err
-	}
-	inventory, err := reader.Inventory(ctx)
+	inventory, err := syncer.controllerInventory(ctx, controllerOptions(settings, credentials))
 	if err != nil {
 		return unifi.Plan{}, 0, err
 	}
