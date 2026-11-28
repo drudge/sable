@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -25,6 +26,53 @@ const (
 )
 
 type dnssecQuery func(context.Context, string, uint16) (*dns.Msg, error)
+
+const (
+	// maximumRRSetSignatureChecks bounds the RRSIG and DNSKEY pairs tried for
+	// one RRset, and maximumSignatureChecks the pairs tried for one answer
+	// with its whole chain of trust. Without them a zone publishing many keys
+	// that share a key tag, each with many signatures, makes every lookup of
+	// it cost billions of verifications (KeyTrap, CVE-2023-50387). A real
+	// chain needs a handful of each.
+	maximumRRSetSignatureChecks = 8
+	maximumSignatureChecks      = 64
+	// maximumNSEC3Iterations is the most extra hash rounds an NSEC3 record
+	// may ask for. Above it the record proves nothing (RFC 9276 section 3.2),
+	// so one with 65,535 rounds cannot make each check cost that many SHA-1
+	// operations (CVE-2023-50868).
+	maximumNSEC3Iterations = 150
+	// maximumDenialNSEC3 caps the NSEC3 records one denial is checked
+	// against. A proof needs at most three; more is only extra hashing.
+	maximumDenialNSEC3 = 8
+	// maximumValidatedZones caps the cached zone states. Expired ones are
+	// swept out when it fills.
+	maximumValidatedZones = 4096
+)
+
+var errSignatureBudget = errors.New("DNSSEC response needs more signature checks than allowed")
+
+// signatureBudget counts the signature checks left for one validation.
+type signatureBudget struct{ remaining atomic.Int32 }
+
+type signatureBudgetKey struct{}
+
+// withSignatureBudget gives ctx a fresh budget unless it already carries one,
+// so the DS and DNSKEY lookups a validation makes spend from the same pool.
+func withSignatureBudget(ctx context.Context) context.Context {
+	if _, found := ctx.Value(signatureBudgetKey{}).(*signatureBudget); found {
+		return ctx
+	}
+	budget := &signatureBudget{}
+	budget.remaining.Store(maximumSignatureChecks)
+	return context.WithValue(ctx, signatureBudgetKey{}, budget)
+}
+
+// spendSignatureCheck takes one check from ctx's budget and reports whether
+// there was one to take.
+func spendSignatureCheck(ctx context.Context) bool {
+	budget, found := ctx.Value(signatureBudgetKey{}).(*signatureBudget)
+	return !found || budget.remaining.Add(-1) >= 0
+}
 
 type validatedZone struct {
 	state     validationState
@@ -168,6 +216,7 @@ func (validator *dnssecValidator) validate(
 	if question.Qclass != dns.ClassINET {
 		return validationIndeterminate, nil
 	}
+	ctx = withSignatureBudget(ctx)
 	qname := normalizeFQDN(question.Name)
 	if validator.validationExempt(qname) {
 		return validationInsecure, nil
@@ -190,25 +239,50 @@ func (validator *dnssecValidator) validate(
 		}
 		return validationBogus, errors.New("DNSSEC response contains no data or denial records")
 	}
-	overall := validationSecure
+	chain, terminal, err := questionChain(response.Answer, question)
+	if err != nil {
+		return validationBogus, err
+	}
+	signers := make(map[validationRRSetKey]string, len(rrsets))
+	chainInsecure, asideInsecure := false, false
 	for key, rrset := range rrsets {
 		// A CNAME synthesized from an authenticated DNAME is deliberately
 		// unsigned. The covering DNAME RRset is validated independently below.
 		if key.recordType == dns.TypeCNAME && len(signatures[key]) == 0 && synthesizedFromDNAME(rrset, response.Answer) {
 			continue
 		}
-		state, err := validator.validateRRSet(ctx, rrset, signatures[key], query)
+		state, signer, err := validator.validateRRSet(ctx, rrset, signatures[key], query)
+		if err != nil {
+			return validationBogus, err
+		}
+		switch {
+		case state == validationSecure:
+			signers[key] = signer
+		case state == validationInsecure && slices.Contains(chain, key.owner):
+			chainInsecure = true
+		case state == validationInsecure:
+			asideInsecure = true
+		}
+	}
+	// A name on the answer's alias chain that sits in an unsigned zone makes
+	// the whole answer insecure.
+	if chainInsecure {
+		return validationInsecure, nil
+	}
+	// An unsigned record beside the answer, such as an NXDOMAIN's SOA, only
+	// shows that its own zone is unsigned. The answer is insecure only when the
+	// name it answers is too. Otherwise one unsigned SOA from any zone could
+	// stand in for a signed zone's denial.
+	if asideInsecure {
+		state, err := validator.unsignedNameState(ctx, terminal, query, false)
 		if err != nil {
 			return validationBogus, err
 		}
 		if state == validationInsecure {
-			overall = validationInsecure
+			return validationInsecure, nil
 		}
 	}
-	if overall == validationInsecure {
-		return overall, nil
-	}
-	if err := validateResponseProof(response, question); err != nil {
+	if err := validateResponseProof(response, question, signers); err != nil {
 		return validationBogus, err
 	}
 	return validationSecure, nil
@@ -248,19 +322,21 @@ func (validator *dnssecValidator) validateRRSet(
 	rrset []dns.RR,
 	signatures []*dns.RRSIG,
 	query dnssecQuery,
-) (validationState, error) {
+) (validationState, string, error) {
 	if len(signatures) == 0 {
 		state, err := validator.unsignedNameState(ctx, rrset[0].Header().Name, query, rrset[0].Header().Rrtype == dns.TypeCNAME)
 		if err != nil {
-			return validationBogus, err
+			return validationBogus, "", err
 		}
 		if state == validationSecure {
-			return validationBogus, fmt.Errorf("missing RRSIG for %s %s", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype])
+			return validationBogus, "", fmt.Errorf("missing RRSIG for %s %s", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype])
 		}
-		return state, nil
+		return state, "", nil
 	}
 	owner := rrset[0].Header().Name
 	var failures []error
+	checks := 0
+signatures:
 	for _, signature := range signatures {
 		// RFC 4035 section 5.3.1: an RRSIG's signer name must be the zone that
 		// holds the RRset, i.e. equal to or an ancestor of the owner. Verify
@@ -278,7 +354,7 @@ func (validator *dnssecValidator) validateRRSet(
 			continue
 		}
 		if zone.state == validationInsecure {
-			return validationInsecure, nil
+			return validationInsecure, "", nil
 		}
 		if !signature.ValidityPeriod(validator.now()) {
 			failures = append(failures, fmt.Errorf("RRSIG for %s is outside its validity period", rrset[0].Header().Name))
@@ -288,8 +364,12 @@ func (validator *dnssecValidator) validateRRSet(
 			if key.KeyTag() != signature.KeyTag || key.Algorithm != signature.Algorithm {
 				continue
 			}
+			if checks++; checks > maximumRRSetSignatureChecks || !spendSignatureCheck(ctx) {
+				failures = append(failures, errSignatureBudget)
+				break signatures
+			}
 			if err := signature.Verify(key, rrset); err == nil {
-				return validationSecure, nil
+				return validationSecure, normalizeFQDN(signature.SignerName), nil
 			} else {
 				failures = append(failures, err)
 			}
@@ -298,7 +378,7 @@ func (validator *dnssecValidator) validateRRSet(
 	if len(failures) == 0 {
 		failures = append(failures, errors.New("no DNSKEY matches an RRSIG key tag and algorithm"))
 	}
-	return validationBogus, fmt.Errorf("validate %s %s: %w", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype], errors.Join(failures...))
+	return validationBogus, "", fmt.Errorf("validate %s %s: %w", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype], errors.Join(failures...))
 }
 
 func (validator *dnssecValidator) zoneKeys(ctx context.Context, zoneName string, query dnssecQuery) (validatedZone, error) {
@@ -339,7 +419,7 @@ func (validator *dnssecValidator) zoneKeys(ctx context.Context, zoneName string,
 			validator.cacheZone(zoneName, zone)
 			return zone, nil
 		}
-		if err := validator.verifyWithKeys(dsRRSet, dsSignatures, parent.keys); err != nil {
+		if err := validator.verifyWithKeys(ctx, dsRRSet, dsSignatures, parent.keys); err != nil {
 			return validatedZone{}, fmt.Errorf("validate DS for %s: %w", zoneName, err)
 		}
 		zone, err := validator.fetchDelegatedZone(ctx, zoneName, dsRRSet, query)
@@ -372,7 +452,7 @@ func (validator *dnssecValidator) zoneKeys(ctx context.Context, zoneName string,
 		validator.cacheZone(zoneName, zone)
 		return zone, nil
 	}
-	if err := validator.verifyDenialRRsets(dsResponse, parent.keys); err != nil {
+	if err := validator.verifyDenialRRsets(ctx, dsResponse, parent.keys); err != nil {
 		return validatedZone{}, fmt.Errorf("validate DS denial for %s: %w", zoneName, err)
 	}
 	if !provesInsecureDelegation(dsResponse.Ns, zoneName) {
@@ -429,7 +509,7 @@ func (validator *dnssecValidator) fetchAnchoredZone(
 	if len(trusted) == 0 {
 		return validatedZone{}, fmt.Errorf("DNSKEY for %s does not match a trust anchor", zoneName)
 	}
-	if err := validator.verifyWithKeys(rrset, signatures, trusted); err != nil {
+	if err := validator.verifyWithKeys(ctx, rrset, signatures, trusted); err != nil {
 		return validatedZone{}, fmt.Errorf("validate anchored DNSKEY for %s: %w", zoneName, err)
 	}
 	return validatedZone{state: validationSecure, keys: keys, expiresAt: validator.cacheExpiration(response)}, nil
@@ -447,17 +527,17 @@ func (validator *dnssecValidator) fetchDelegatedZone(
 	}
 	rrset, signatures := findRRSet(response.Answer, zoneName, dns.TypeDNSKEY)
 	keys := dnsKeys(rrset)
-	trusted := matchingDSKeys(keys, dsRecords(dsRRSet))
+	trusted := matchingDSKeys(keys, preferredDS(dsRecords(dsRRSet)))
 	if len(trusted) == 0 {
 		return validatedZone{}, fmt.Errorf("DNSKEY for %s does not match its DS RRset", zoneName)
 	}
-	if err := validator.verifyWithKeys(rrset, signatures, trusted); err != nil {
+	if err := validator.verifyWithKeys(ctx, rrset, signatures, trusted); err != nil {
 		return validatedZone{}, fmt.Errorf("validate DNSKEY for %s: %w", zoneName, err)
 	}
 	return validatedZone{state: validationSecure, keys: keys, expiresAt: validator.cacheExpiration(response)}, nil
 }
 
-func (validator *dnssecValidator) verifyWithKeys(rrset []dns.RR, signatures []*dns.RRSIG, keys []*dns.DNSKEY) error {
+func (validator *dnssecValidator) verifyWithKeys(ctx context.Context, rrset []dns.RR, signatures []*dns.RRSIG, keys []*dns.DNSKEY) error {
 	if len(rrset) == 0 {
 		return errors.New("RRset is empty")
 	}
@@ -465,6 +545,7 @@ func (validator *dnssecValidator) verifyWithKeys(rrset []dns.RR, signatures []*d
 		return errors.New("RRSIG is missing")
 	}
 	var failures []error
+	checks := 0
 	for _, signature := range signatures {
 		if !signature.ValidityPeriod(validator.now()) {
 			failures = append(failures, errors.New("RRSIG is outside its validity period"))
@@ -473,6 +554,9 @@ func (validator *dnssecValidator) verifyWithKeys(rrset []dns.RR, signatures []*d
 		for _, key := range keys {
 			if key.KeyTag() != signature.KeyTag || key.Algorithm != signature.Algorithm {
 				continue
+			}
+			if checks++; checks > maximumRRSetSignatureChecks || !spendSignatureCheck(ctx) {
+				return errors.Join(append(failures, errSignatureBudget)...)
 			}
 			if err := signature.Verify(key, rrset); err == nil {
 				return nil
@@ -487,14 +571,14 @@ func (validator *dnssecValidator) verifyWithKeys(rrset []dns.RR, signatures []*d
 	return errors.Join(failures...)
 }
 
-func (validator *dnssecValidator) verifyDenialRRsets(response *dns.Msg, keys []*dns.DNSKEY) error {
+func (validator *dnssecValidator) verifyDenialRRsets(ctx context.Context, response *dns.Msg, keys []*dns.DNSKEY) error {
 	rrsets, signatures := validationRRSets(&dns.Msg{Ns: response.Ns})
 	validated := 0
 	for key, rrset := range rrsets {
 		if key.recordType != dns.TypeNSEC && key.recordType != dns.TypeNSEC3 && key.recordType != dns.TypeSOA {
 			continue
 		}
-		if err := validator.verifyWithKeys(rrset, signatures[key], keys); err != nil {
+		if err := validator.verifyWithKeys(ctx, rrset, signatures[key], keys); err != nil {
 			return err
 		}
 		validated++
@@ -637,25 +721,46 @@ func (validator *dnssecValidator) cachedZone(name string) (validatedZone, bool) 
 	return zone, true
 }
 
+// cachedInsecureAncestor reports a cached insecure zone at name or above it.
+// It looks up each ancestor rather than scanning the cache, so the cost
+// follows the name's length and not the number of zones seen.
 func (validator *dnssecValidator) cachedInsecureAncestor(name string) bool {
 	validator.mu.RLock()
 	defer validator.mu.RUnlock()
 	now := validator.now()
-	for owner, zone := range validator.zones {
-		if zone.state == validationInsecure && now.Before(zone.expiresAt) && dns.IsSubDomain(owner, name) {
+	for candidate := normalizeFQDN(name); ; candidate = parentFQDN(candidate) {
+		if zone, found := validator.zones[candidate]; found && zone.state == validationInsecure && now.Before(zone.expiresAt) {
 			return true
 		}
+		if candidate == "." {
+			return false
+		}
 	}
-	return false
 }
 
 func (validator *dnssecValidator) cacheZone(name string, zone validatedZone) {
+	now := validator.now()
 	if zone.expiresAt.IsZero() {
-		zone.expiresAt = validator.now().Add(5 * time.Minute)
+		zone.expiresAt = now.Add(5 * time.Minute)
 	}
 	validator.mu.Lock()
+	defer validator.mu.Unlock()
+	if _, found := validator.zones[name]; !found && len(validator.zones) >= maximumValidatedZones {
+		for owner, cached := range validator.zones {
+			if !now.Before(cached.expiresAt) {
+				delete(validator.zones, owner)
+			}
+		}
+		// Every entry is still live: drop one rather than grow without
+		// bound. A dropped zone is only looked up again.
+		for owner := range validator.zones {
+			if len(validator.zones) < maximumValidatedZones {
+				break
+			}
+			delete(validator.zones, owner)
+		}
+	}
 	validator.zones[name] = zone
-	validator.mu.Unlock()
 }
 
 func (validator *dnssecValidator) cacheExpiration(response *dns.Msg) time.Time {
@@ -698,7 +803,8 @@ func findRRSet(records []dns.RR, owner string, recordType uint16) ([]dns.RR, []*
 func dnsKeys(records []dns.RR) []*dns.DNSKEY {
 	keys := make([]*dns.DNSKEY, 0, len(records))
 	for _, record := range records {
-		if key, ok := record.(*dns.DNSKEY); ok && key.Protocol == 3 && key.Flags&dns.ZONE != 0 {
+		// A revoked key no longer signs for its zone (RFC 5011 section 2.1).
+		if key, ok := record.(*dns.DNSKEY); ok && key.Protocol == 3 && key.Flags&dns.ZONE != 0 && key.Flags&dns.REVOKE == 0 {
 			keys = append(keys, key)
 		}
 	}
@@ -713,6 +819,19 @@ func dsRecords(records []dns.RR) []*dns.DS {
 		}
 	}
 	return result
+}
+
+// preferredDS drops SHA-1 DS records when the set also has a SHA-256 or
+// SHA-384 one (RFC 4509 section 3), so a forged key that only collides
+// under SHA-1 gets nowhere.
+func preferredDS(records []*dns.DS) []*dns.DS {
+	strong := slices.ContainsFunc(records, func(record *dns.DS) bool {
+		return record.DigestType == dns.SHA256 || record.DigestType == dns.SHA384
+	})
+	if !strong {
+		return records
+	}
+	return slices.DeleteFunc(slices.Clone(records), func(record *dns.DS) bool { return record.DigestType == dns.SHA1 })
 }
 
 func matchingAnchorKeys(keys []*dns.DNSKEY, anchors []dns.RR) []*dns.DNSKEY {
@@ -776,6 +895,7 @@ func denialSigner(response *dns.Msg) (string, error) {
 
 func provesInsecureDelegation(records []dns.RR, name string) bool {
 	name = normalizeFQDN(name)
+	records = boundedNSEC3(records)
 	for _, record := range records {
 		switch typed := record.(type) {
 		case *dns.NSEC:
@@ -786,20 +906,79 @@ func provesInsecureDelegation(records []dns.RR, name string) bool {
 			if typed.Match(name) && hasType(typed.TypeBitMap, dns.TypeNS) && !hasType(typed.TypeBitMap, dns.TypeSOA) && !hasType(typed.TypeBitMap, dns.TypeDS) {
 				return true
 			}
-			if typed.Flags&1 != 0 && typed.Cover(name) {
-				return true
-			}
 		}
 	}
-	return false
+	return provesOptOutDelegation(records, name)
 }
 
-func validateResponseProof(response *dns.Msg, question dns.Question) error {
-	proofs := append([]dns.RR(nil), response.Ns...)
+// provesOptOutDelegation proves an unsigned delegation hidden by NSEC3 opt-out
+// the way RFC 5155 section 8.6 asks: an NSEC3 matching the closest provable
+// encloser, and an opt-out NSEC3 covering the next closer name. The covering
+// record must not match that name. miekg's Cover counts the owner hash as
+// covered, so without that check a signed child's own opt-out NSEC3, the one
+// whose bitmap lists its DS, would prove the child unsigned once the DS
+// answer was stripped.
+func provesOptOutDelegation(records []dns.RR, name string) bool {
+	for closest := parentFQDN(name); ; closest = parentFQDN(closest) {
+		if hasMatchingNSEC3(records, closest) {
+			next := nextCloserFQDN(name, closest)
+			return slices.ContainsFunc(records, func(record dns.RR) bool {
+				nsec3, ok := record.(*dns.NSEC3)
+				return ok && nsec3.Flags&1 != 0 && nsec3.Hash == dns.SHA1 && nsec3.Cover(next) && !nsec3.Match(next)
+			})
+		}
+		if closest == "." {
+			return false
+		}
+	}
+}
+
+// boundedNSEC3 drops NSEC3 records that ask for more hash rounds than
+// maximumNSEC3Iterations, and every NSEC3 record when there are more than a
+// proof could need, so checking a denial stays cheap whatever it holds.
+func boundedNSEC3(records []dns.RR) []dns.RR {
+	kept := make([]dns.RR, 0, len(records))
+	count := 0
+	for _, record := range records {
+		if nsec3, ok := record.(*dns.NSEC3); ok {
+			if nsec3.Iterations > maximumNSEC3Iterations {
+				continue
+			}
+			count++
+		}
+		kept = append(kept, record)
+	}
+	if count > maximumDenialNSEC3 {
+		return slices.DeleteFunc(kept, func(record dns.RR) bool { return record.Header().Rrtype == dns.TypeNSEC3 })
+	}
+	return kept
+}
+
+// denialProofs returns the authority records that may prove something about
+// name. An NSEC or NSEC3 record speaks only for the zone that signed it, so
+// one whose verified signer does not hold name is dropped. Otherwise a zone's
+// wrapping last NSEC, which covers every name outside it in canonical order,
+// would deny names in other zones.
+func denialProofs(records []dns.RR, signers map[validationRRSetKey]string, name string) []dns.RR {
+	name = normalizeFQDN(name)
+	return boundedNSEC3(slices.DeleteFunc(slices.Clone(records), func(record dns.RR) bool {
+		header := record.Header()
+		if header.Rrtype != dns.TypeNSEC && header.Rrtype != dns.TypeNSEC3 {
+			return false
+		}
+		signer := signers[validationRRSetKey{owner: normalizeFQDN(header.Name), recordType: header.Rrtype, class: header.Class}]
+		return signer == "" || !dns.IsSubDomain(signer, name)
+	}))
+}
+
+// validateResponseProof checks the NSEC or NSEC3 proof a secure answer owes.
+// signers names the zone whose key verified each RRset.
+func validateResponseProof(response *dns.Msg, question dns.Question, signers map[validationRRSetKey]string) error {
 	terminalName, err := terminalQuestionName(response.Answer, question)
 	if err != nil {
 		return err
 	}
+	proofs := denialProofs(response.Ns, signers, terminalName)
 	if response.Rcode == dns.RcodeNameError {
 		if !provesNameError(proofs, terminalName) {
 			return fmt.Errorf("NSEC/NSEC3 records do not prove NXDOMAIN for %s", terminalName)
@@ -818,7 +997,7 @@ func validateResponseProof(response *dns.Msg, question dns.Question) error {
 			continue
 		}
 		closest := suffixDNSLabels(signature.Hdr.Name, int(signature.Labels))
-		if !provesWildcardExpansion(proofs, signature.Hdr.Name, closest) {
+		if !provesWildcardExpansion(denialProofs(response.Ns, signers, signature.Hdr.Name), signature.Hdr.Name, closest) {
 			return fmt.Errorf("NSEC/NSEC3 records do not prove wildcard expansion for %s", signature.Hdr.Name)
 		}
 	}
@@ -826,9 +1005,18 @@ func validateResponseProof(response *dns.Msg, question dns.Question) error {
 }
 
 func terminalQuestionName(records []dns.RR, question dns.Question) (string, error) {
+	_, terminal, err := questionChain(records, question)
+	return terminal, err
+}
+
+// questionChain follows the CNAMEs in an answer from the question name. It
+// returns every name on the way, the question name first, and the last one,
+// which the answer's data or denial is about.
+func questionChain(records []dns.RR, question dns.Question) ([]string, string, error) {
 	name := normalizeFQDN(question.Name)
+	chain := []string{name}
 	if question.Qtype == dns.TypeCNAME {
-		return name, nil
+		return chain, name, nil
 	}
 	for range len(records) + 1 {
 		advanced := false
@@ -839,17 +1027,18 @@ func terminalQuestionName(records []dns.RR, question dns.Question) (string, erro
 			}
 			next := normalizeFQDN(alias.Target)
 			if next == name {
-				return "", fmt.Errorf("DNSSEC response contains a CNAME loop at %s", name)
+				return nil, "", fmt.Errorf("DNSSEC response contains a CNAME loop at %s", name)
 			}
 			name = next
+			chain = append(chain, name)
 			advanced = true
 			break
 		}
 		if !advanced {
-			return name, nil
+			return chain, name, nil
 		}
 	}
-	return "", errors.New("DNSSEC response contains a CNAME chain longer than its answer section")
+	return nil, "", errors.New("DNSSEC response contains a CNAME chain longer than its answer section")
 }
 
 func hasPositiveAnswer(records []dns.RR, owner string, recordType uint16) bool {
