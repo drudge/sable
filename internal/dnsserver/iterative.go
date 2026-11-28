@@ -620,19 +620,28 @@ func inZone(name, zone string) bool {
 }
 
 // aliasRecords returns the CNAME an answer gives name, with the RRSIGs that
-// sign it.
+// sign it, and any DNAME above name that the CNAME was synthesized from, with
+// its RRSIGs. A validator only accepts a synthesized CNAME next to its signed
+// DNAME (RFC 6672 section 5.3.3), so dropping the DNAME made the chased answer
+// bogus or left it unprovable.
 func aliasRecords(response *dns.Msg, name string) []dns.RR {
 	owner := normalizeName(name)
 	records := make([]dns.RR, 0, 2)
 	for _, record := range response.Answer {
-		if normalizeName(record.Header().Name) != owner {
-			continue
-		}
+		recordOwner := normalizeName(record.Header().Name)
 		switch current := record.(type) {
 		case *dns.CNAME:
-			records = append(records, record)
+			if recordOwner == owner {
+				records = append(records, record)
+			}
+		case *dns.DNAME:
+			if recordOwner != owner && dns.IsSubDomain(recordOwner, owner) {
+				records = append(records, record)
+			}
 		case *dns.RRSIG:
-			if current.TypeCovered == dns.TypeCNAME {
+			switch {
+			case current.TypeCovered == dns.TypeCNAME && recordOwner == owner,
+				current.TypeCovered == dns.TypeDNAME && recordOwner != owner && dns.IsSubDomain(recordOwner, owner):
 				records = append(records, record)
 			}
 		}
@@ -945,17 +954,33 @@ func (handler *Handler) resolveNameServerAddresses(ctx context.Context, names []
 	return addresses
 }
 
+// addressFromRecord returns the name server address an A or AAAA record
+// gives, if it is one Sable will send a query to.
 func addressFromRecord(record dns.RR) (netip.Addr, bool) {
+	var address netip.Addr
+	var ok bool
 	switch current := record.(type) {
 	case *dns.A:
-		address, ok := netip.AddrFromSlice(current.A)
-		return address.Unmap(), ok
+		address, ok = netip.AddrFromSlice(current.A)
 	case *dns.AAAA:
-		address, ok := netip.AddrFromSlice(current.AAAA)
-		return address.Unmap(), ok
-	default:
-		return netip.Addr{}, false
+		address, ok = netip.AddrFromSlice(current.AAAA)
 	}
+	address = address.Unmap()
+	return address, ok && nameServerAddressAllowed(address)
+}
+
+// nameServerAddressAllowed refuses addresses that a referral or a name
+// server's own records must never steer the walk to: this host (loopback,
+// unspecified), link-local addresses, which include the 169.254.169.254
+// cloud metadata service, and multicast. Any domain owner controls their glue
+// and NS addresses, so without this a lookup could make Sable query its own
+// services. Private ranges stay allowed: home networks delegate internal
+// zones to RFC 1918 name servers, and root hints an operator configures are
+// not checked here.
+func nameServerAddressAllowed(address netip.Addr) bool {
+	return address.IsValid() && !address.IsLoopback() && !address.IsUnspecified() &&
+		!address.IsLinkLocalUnicast() && !address.IsLinkLocalMulticast() &&
+		!address.IsInterfaceLocalMulticast() && !address.IsMulticast()
 }
 
 func cnameTarget(response *dns.Msg, question dns.Question) (string, dns.RR) {

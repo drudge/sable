@@ -1,6 +1,7 @@
 package dnsserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -38,6 +40,9 @@ const (
 	doqStreamTimeout      = 10 * time.Second
 	doqMaxIncomingStreams = 512
 	doqMaxMessageBytes    = 65_535
+	// doqMaxConnectionsPerClient keeps one address from holding every slot
+	// in the shared connection cap. A resolver behind NAT opens a handful.
+	doqMaxConnectionsPerClient = 32
 )
 
 // doqServer serves RFC 9250 DNS-over-QUIC. Each query arrives on its own
@@ -63,7 +68,9 @@ type doqServer struct {
 	// shutdown should wait.
 	liveMu sync.Mutex
 	live   map[*quic.Conn]struct{}
-	closed bool
+	// perClient counts live connections by remote address.
+	perClient map[netip.Addr]int
+	closed    bool
 
 	// acceptDone closes once serve has drained the accept queue. Close waits
 	// for it so connections still queued at shutdown are refused while the
@@ -87,27 +94,53 @@ func newDoQServer(
 		packets:   packets,
 		tsig:      tsigProvider(handler),
 		live:      make(map[*quic.Conn]struct{}),
+		perClient: make(map[netip.Addr]int),
 	}
 }
 
-// track registers an accepted connection. It reports false once the server is
-// closing so a connection still in the accept queue is torn down immediately.
-func (server *doqServer) track(connection *quic.Conn) bool {
+// doqClientAddress is the remote address a connection counts against.
+func doqClientAddress(connection *quic.Conn) netip.Addr {
+	if address, ok := connection.RemoteAddr().(*net.UDPAddr); ok {
+		if parsed, ok := netip.AddrFromSlice(address.IP); ok {
+			return parsed.Unmap()
+		}
+	}
+	return netip.Addr{}
+}
+
+// errDoQClientBusy refuses a connection from an address that already holds
+// doqMaxConnectionsPerClient.
+var errDoQClientBusy = errors.New("too many connections from this client")
+
+// track registers an accepted connection. It refuses one once the server is
+// closing, so a connection still in the accept queue is torn down at once, and
+// one from an address that already holds its share of connections.
+func (server *doqServer) track(connection *quic.Conn, client netip.Addr) error {
 	server.liveMu.Lock()
 	defer server.liveMu.Unlock()
 
 	if server.closed {
-		return false
+		return net.ErrClosed
 	}
+	if server.perClient[client] >= doqMaxConnectionsPerClient {
+		return errDoQClientBusy
+	}
+	server.perClient[client]++
 	server.live[connection] = struct{}{}
-	return true
+	return nil
 }
 
-func (server *doqServer) untrack(connection *quic.Conn) {
+func (server *doqServer) untrack(connection *quic.Conn, client netip.Addr) {
 	server.liveMu.Lock()
 	defer server.liveMu.Unlock()
 
+	if _, found := server.live[connection]; !found {
+		return
+	}
 	delete(server.live, connection)
+	if server.perClient[client]--; server.perClient[client] <= 0 {
+		delete(server.perClient, client)
+	}
 }
 
 func (server *doqServer) closeLiveConnections() {
@@ -155,16 +188,21 @@ func (server *doqServer) serve() error {
 			_ = connection.CloseWithError(doqExcessiveLoad, "too many connections")
 			continue
 		}
-		if !server.track(connection) {
+		client := doqClientAddress(connection)
+		if err := server.track(connection, client); err != nil {
 			server.releaseSlot()
-			_ = connection.CloseWithError(doqNoError, "server shutting down")
+			if errors.Is(err, errDoQClientBusy) {
+				_ = connection.CloseWithError(doqExcessiveLoad, err.Error())
+			} else {
+				_ = connection.CloseWithError(doqNoError, "server shutting down")
+			}
 			continue
 		}
 		server.connections.Add(1)
 		go func() {
 			defer server.connections.Done()
 			defer server.releaseSlot()
-			server.serveConnection(connection)
+			server.serveConnection(connection, client)
 		}()
 	}
 }
@@ -175,11 +213,11 @@ func (server *doqServer) releaseSlot() {
 	}
 }
 
-func (server *doqServer) serveConnection(connection *quic.Conn) {
+func (server *doqServer) serveConnection(connection *quic.Conn, client netip.Addr) {
 	var streams sync.WaitGroup
 	defer func() {
 		streams.Wait()
-		server.untrack(connection)
+		server.untrack(connection, client)
 		_ = connection.CloseWithError(doqNoError, "")
 	}()
 	for {
@@ -307,7 +345,7 @@ func (server *doqServer) shutdown(ctx context.Context) error {
 	return err
 }
 
-func readDoQMessage(stream *quic.Stream) ([]byte, error) {
+func readDoQMessage(stream io.Reader) ([]byte, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(stream, header[:]); err != nil {
 		return nil, err
@@ -316,11 +354,17 @@ func readDoQMessage(stream *quic.Stream) ([]byte, error) {
 	if length == 0 {
 		return nil, errors.New("DoQ message length is zero")
 	}
-	wire := make([]byte, length)
-	if _, err := io.ReadFull(stream, wire); err != nil {
+	// Grow the buffer as bytes arrive rather than allocating the whole
+	// declared length up front: a peer can open hundreds of streams that each
+	// claim 64 KiB and then send nothing.
+	var wire bytes.Buffer
+	if _, err := io.CopyN(&wire, stream, int64(length)); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
-	return wire, nil
+	return wire.Bytes(), nil
 }
 
 func hasEDNSTCPKeepalive(message *dns.Msg) bool {
@@ -350,7 +394,11 @@ func newDoQResponseWriter(connection *quic.Conn, stream *quic.Stream, provider d
 	return &doqResponseWriter{connection: connection, stream: stream, tsig: provider}
 }
 
-func (writer *doqResponseWriter) LocalAddr() net.Addr   { return writer.connection.LocalAddr() }
+func (writer *doqResponseWriter) LocalAddr() net.Addr { return writer.connection.LocalAddr() }
+
+// carriesWholeMessages tells writeResponse never to truncate: RFC 9250 frames
+// each message on its own stream, like TCP.
+func (*doqResponseWriter) carriesWholeMessages()        {}
 func (writer *doqResponseWriter) RemoteAddr() net.Addr  { return writer.connection.RemoteAddr() }
 func (writer *doqResponseWriter) QueryProtocol() string { return "QUIC" }
 
