@@ -48,7 +48,7 @@ func TestPrimaryProbeAcceptedAfterTheSendersClockStepsBack(t *testing.T) {
 			NodeID: primary.nodeID, AppliedGeneration: state.Generation, UpSince: sent.Add(-time.Minute),
 			SentAt: at, Primary: &PrimaryClaim{Term: state.Term},
 		}
-		if _, err := replica.Synchronize(context.Background(), heartbeat, heartbeatSignature(replica.manifest.StatusKey, heartbeat)); err != nil {
+		if _, err := replica.SynchronizeWithProof(context.Background(), heartbeat, signedProof(primary, replica.manifest.StatusKey, heartbeat)); err != nil {
 			t.Fatalf("probe sent %s from the first: %v", at.Sub(sent), err)
 		}
 	}

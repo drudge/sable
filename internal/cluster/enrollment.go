@@ -49,6 +49,16 @@ type JoinRequest struct {
 	TrustAnchor  string   `json:"trust_anchor,omitempty"`
 	Addresses    []string `json:"addresses"`
 	Version      string   `json:"version"`
+	// SigningKey is the joining node's heartbeat public key. It travels in
+	// a header rather than the body, because an older primary refuses
+	// fields it does not know; see JoinSigningKeyFrom.
+	SigningKey string `json:"-"`
+}
+
+// JoinSigningKeyFrom reads the joining node's signing key from an
+// enrollment request's headers.
+func JoinSigningKeyFrom(header http.Header) string {
+	return strings.TrimSpace(header.Get(nodeKeyHeader))
 }
 
 type JoinOptions struct {
@@ -66,6 +76,9 @@ type Member struct {
 	Role         string    `json:"role"`
 	Version      string    `json:"version"`
 	CreatedAt    time.Time `json:"created_at"`
+	// SigningKey is the member's heartbeat public key; see member.SigningKey.
+	// A release that does not know it passes over it.
+	SigningKey string `json:"signing_key,omitempty"`
 }
 
 type JoinConfiguration struct {
@@ -205,6 +218,12 @@ func (service *Service) Enroll(ctx context.Context, request JoinRequest) (JoinCo
 		TrustAnchor: request.TrustAnchor,
 		Addresses:   request.Addresses, Role: RoleReplica, Version: request.Version, CreatedAt: now,
 	}
+	// The enrollment token vouches for the key that came with it. A node
+	// that sent none (an older release) has its key recorded from its first
+	// authenticated heartbeat instead.
+	if _, ok := decodeSigningKey(request.SigningKey); ok {
+		enrolled.SigningKey = request.SigningKey
+	}
 	if existingIndex >= 0 {
 		enrolled.CreatedAt = candidate.Nodes[existingIndex].CreatedAt
 		candidate.Nodes[existingIndex] = enrolled
@@ -216,7 +235,7 @@ func (service *Service) Enroll(ctx context.Context, request JoinRequest) (JoinCo
 		return JoinConfiguration{}, err
 	}
 	service.manifest = candidate
-	stateSnapshot, err := readStateSnapshot(service.directory, candidate.StateDigest)
+	stateSnapshot, err := readStateSnapshot(service.directory, candidate.StateDigest, service.sealer)
 	if err != nil {
 		return JoinConfiguration{}, err
 	}
@@ -323,6 +342,7 @@ func (service *Service) requestEnrollment(ctx context.Context, primary *url.URL,
 		return JoinConfiguration{}, fmt.Errorf("create enrollment request: %w", err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set(nodeKeyHeader, service.signingPublic)
 	response, err := client.Do(httpRequest)
 	if err != nil {
 		return JoinConfiguration{}, fmt.Errorf("contact cluster primary: %w", err)
@@ -430,7 +450,7 @@ func joinConfiguration(source *manifest, stateSnapshot []byte) JoinConfiguration
 			ID: node.ID, Name: node.Name, AdvertiseURL: node.AdvertiseURL,
 			TrustAnchor: node.TrustAnchor,
 			Addresses:   append([]string(nil), node.Addresses...), Role: node.Role,
-			Version: node.Version, CreatedAt: node.CreatedAt,
+			Version: node.Version, CreatedAt: node.CreatedAt, SigningKey: node.SigningKey,
 		})
 	}
 	return configuration
@@ -447,7 +467,7 @@ func manifestFromJoinConfiguration(source JoinConfiguration) *manifest {
 			ID: node.ID, Name: node.Name, AdvertiseURL: node.AdvertiseURL,
 			TrustAnchor: node.TrustAnchor,
 			Addresses:   append([]string(nil), node.Addresses...), Role: node.Role,
-			Version: node.Version, CreatedAt: node.CreatedAt,
+			Version: node.Version, CreatedAt: node.CreatedAt, SigningKey: node.SigningKey,
 		})
 	}
 	return result

@@ -319,7 +319,13 @@ refuses the probe and isn't told to step down.
 ## Remove, leave, or delete
 
 - **Remove Replica** runs on the primary. It revokes that member and removes it
-  from future generations; it does not erase files on the removed server.
+  from future generations; it does not erase files on the removed server. It
+  also replaces the cluster's shared status key, so the removed server can no
+  longer sign as anyone. Every node signs its heartbeats with its own key as
+  well, and once a member has a key on file nothing else speaks for it. A
+  member still on a release before node keys keeps working with the old status
+  key for two minutes after a removal, which is long enough to pick up the new
+  one.
 - **Leave Cluster** runs on a replica. It stops synchronization and keeps the
   node's current DNS data as a standalone deployment. Remove the stale member
   from the primary separately.
@@ -362,8 +368,14 @@ setting is saved locally and is not overwritten by replication.
 ## Backup and recovery
 
 A whole-deployment backup includes the local member's manifest, trust anchor,
-enrollment state, and content-addressed cluster snapshots. Back up the primary
-for the authoritative control-plane state.
+enrollment state, signing key, and content-addressed cluster snapshots. Back up
+the primary for the authoritative control-plane state.
+
+Each node seals its cluster snapshots and signing key with its own secret key
+(`security.secret_key_file`), because the snapshot carries every replicated
+secret. Restore the secret key file along with the cluster files, or the node
+can't read them. A node that runs an older release after its snapshots were
+sealed can't read them either: rejoin it instead of downgrading in place.
 
 A replica restore is normally overwritten by the next primary generation, so
 the console refuses it. Rebuild a replica by restoring the required node-local

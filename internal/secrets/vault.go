@@ -83,6 +83,33 @@ func (vault *Vault) Get(ctx context.Context, name string) ([]byte, error) {
 	return plaintext, nil
 }
 
+// Seal encrypts plaintext with the vault key for a caller that stores the
+// result itself, such as a file on disk. label binds the ciphertext to its
+// purpose: Open with any other label fails.
+func (vault *Vault) Seal(label string, plaintext []byte) ([]byte, error) {
+	if strings.TrimSpace(label) == "" {
+		return nil, errors.New("seal label is required")
+	}
+	nonce := make([]byte, vault.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, fmt.Errorf("generate seal nonce: %w", err)
+	}
+	return vault.aead.Seal(nonce, nonce, plaintext, []byte("sealed:"+label)), nil
+}
+
+// Open reverses Seal for the same label.
+func (vault *Vault) Open(label string, sealed []byte) ([]byte, error) {
+	if len(sealed) < vault.aead.NonceSize()+vault.aead.Overhead() {
+		return nil, errors.New("invalid sealed data")
+	}
+	nonce := sealed[:vault.aead.NonceSize()]
+	plaintext, err := vault.aead.Open(nil, nonce, sealed[vault.aead.NonceSize():], []byte("sealed:"+label))
+	if err != nil {
+		return nil, errors.New("open sealed data: authentication failed")
+	}
+	return plaintext, nil
+}
+
 // Delete retires a secret. Callers use it when the thing the secret belonged to
 // is gone for good, so the ciphertext should not linger in backups.
 func (vault *Vault) Delete(ctx context.Context, name string) error {

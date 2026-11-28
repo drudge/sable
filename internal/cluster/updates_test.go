@@ -430,6 +430,7 @@ func TestReplicaDiscardsRestartCommandAfterFailedSyncAndExpiresReservation(t *te
 	}
 	replica.pendingUpdate = &UpdateCommand{ID: replica.updates.local.ID, ClusterID: replica.manifest.ClusterID, PrimaryID: primary.nodeID, Version: "v1.1.0", Action: "restart"}
 	primary.manifest.StatusKey = "invalid-key"
+	forgeMemberSigningKey(t, primary, replica.nodeID)
 	if err := replica.syncFromPrimary(context.Background()); err == nil {
 		t.Fatal("invalid primary signature unexpectedly succeeded")
 	}

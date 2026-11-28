@@ -32,14 +32,14 @@ func TestClusterStateWritesFailWhileTheDiskIsFull(t *testing.T) {
 		t.Fatalf("writeManifest() = %v, want ENOSPC", err)
 	}
 	contents := []byte("{}")
-	if err := writeStateSnapshot(directory, stateDigest(contents), contents); !errors.Is(err, syscall.ENOSPC) {
+	if err := writeStateSnapshot(directory, stateDigest(contents), contents, nil); !errors.Is(err, syscall.ENOSPC) {
 		t.Fatalf("writeStateSnapshot() = %v, want ENOSPC", err)
 	}
 	write(faultinject.Faults{})
 	if err := writeManifest(directory, &manifest{ClusterID: "cluster"}); err != nil {
 		t.Fatalf("writeManifest() after the disk cleared = %v", err)
 	}
-	if err := writeStateSnapshot(directory, stateDigest(contents), contents); err != nil {
+	if err := writeStateSnapshot(directory, stateDigest(contents), contents, nil); err != nil {
 		t.Fatalf("writeStateSnapshot() after the disk cleared = %v", err)
 	}
 }

@@ -128,9 +128,15 @@ func (service *Service) StartMonitoring(ctx context.Context) {
 // A recently demoted primary continues serving this signed convergence
 // endpoint so replicas can learn a planned primary handoff without a push
 // connection from the former primary.
-func (service *Service) Synchronize(ctx context.Context, heartbeat Heartbeat, signature string) (result SyncConfiguration, resultErr error) {
-	if err := service.validateSynchronizationHeartbeat(heartbeat, signature); err != nil {
-		service.noteClockRefusal(heartbeat, signature, err)
+func (service *Service) Synchronize(ctx context.Context, heartbeat Heartbeat, signature string) (SyncConfiguration, error) {
+	return service.SynchronizeWithProof(ctx, heartbeat, HeartbeatProof{HMAC: signature})
+}
+
+// SynchronizeWithProof is Synchronize for a heartbeat that may also carry the
+// sender's own signature; see authenticateHeartbeatLocked.
+func (service *Service) SynchronizeWithProof(ctx context.Context, heartbeat Heartbeat, proof HeartbeatProof) (result SyncConfiguration, resultErr error) {
+	if err := service.validateSynchronizationHeartbeat(heartbeat, proof); err != nil {
+		service.noteClockRefusal(heartbeat, proof.HMAC, err)
 		return SyncConfiguration{}, err
 	}
 	if err := service.refreshPrimaryState(ctx); err != nil && !errors.Is(err, ErrNotInitialized) {
@@ -150,16 +156,21 @@ func (service *Service) Synchronize(ctx context.Context, heartbeat Heartbeat, si
 			}
 		}
 	}()
-	if err := service.validateSynchronizationHeartbeatLocked(heartbeat, signature); err != nil {
+	if err := service.validateSynchronizationHeartbeatLocked(heartbeat, proof); err != nil {
 		return SyncConfiguration{}, err
 	}
 	now := service.clock()
-	service.replays.record(heartbeat.NodeID, signature, heartbeat.SentAt, now)
+	service.replays.record(heartbeat.NodeID, service.replayKeyLocked(heartbeat, proof), heartbeat.SentAt, now)
 	service.clearClockRefusalLocked(heartbeat.NodeID)
 	if heartbeat.Primary != nil {
 		return service.answerPrimaryProbeLocked(heartbeat, now)
 	}
 	localIsPrimary := service.manifest.PrimaryID == service.nodeID
+	if localIsPrimary {
+		if err := service.recordSigningKeyLocked(heartbeat, proof, now); err != nil {
+			return SyncConfiguration{}, err
+		}
+	}
 	if heartbeat.AdvertiseURL != "" && localIsPrimary {
 		if err := service.recordMemberIdentityLocked(heartbeat, now); err != nil {
 			return SyncConfiguration{}, err
@@ -238,7 +249,7 @@ func (service *Service) syncConfigurationLocked(nodeID, stateDigest string, now 
 	var stateSnapshot []byte
 	if stateDigest != service.manifest.StateDigest {
 		var err error
-		stateSnapshot, err = readStateSnapshot(service.directory, service.manifest.StateDigest)
+		stateSnapshot, err = readStateSnapshot(service.directory, service.manifest.StateDigest, service.sealer)
 		if err != nil {
 			return SyncConfiguration{}, err
 		}
@@ -260,17 +271,17 @@ func (service *Service) syncConfigurationLocked(nodeID, stateDigest string, now 
 	return SyncConfiguration(configuration), nil
 }
 
-func (service *Service) validateSynchronizationHeartbeat(heartbeat Heartbeat, signature string) error {
+func (service *Service) validateSynchronizationHeartbeat(heartbeat Heartbeat, proof HeartbeatProof) error {
 	service.mu.RLock()
 	defer service.mu.RUnlock()
-	return service.validateSynchronizationHeartbeatLocked(heartbeat, signature)
+	return service.validateSynchronizationHeartbeatLocked(heartbeat, proof)
 }
 
 // validateSynchronizationHeartbeatLocked checks the signature and membership
 // before the clock, so a refusal for the clock is known to come from a member
 // that is up (D107).
-func (service *Service) validateSynchronizationHeartbeatLocked(heartbeat Heartbeat, signature string) error {
-	if service.heartbeatRevoked(heartbeat, signature) {
+func (service *Service) validateSynchronizationHeartbeatLocked(heartbeat Heartbeat, proof HeartbeatProof) error {
+	if service.heartbeatRevoked(heartbeat, proof.HMAC) {
 		return ErrNodeRemoved
 	}
 	if service.manifest == nil {
@@ -279,16 +290,13 @@ func (service *Service) validateSynchronizationHeartbeatLocked(heartbeat Heartbe
 	if heartbeat.NodeID == service.nodeID {
 		return errors.New("synchronization node must be remote")
 	}
-	if !validHeartbeatSignature(service.manifest.StatusKey, heartbeat, signature) {
-		return errors.New("synchronization signature is invalid")
-	}
-	if !slices.ContainsFunc(service.manifest.Nodes, func(node member) bool { return node.ID == heartbeat.NodeID }) {
-		return ErrNodeRemoved
+	if err := service.authenticateHeartbeatLocked(heartbeat, proof); err != nil {
+		return err
 	}
 	if offset := heartbeat.SentAt.Sub(service.clock()); offset < -heartbeatClockSkew || offset > heartbeatClockSkew {
 		return &clockWindowError{offset: offset}
 	}
-	if service.replays.seen(heartbeat.NodeID, signature) {
+	if service.replays.seen(heartbeat.NodeID, service.replayKeyLocked(heartbeat, proof)) {
 		return errors.New("synchronization heartbeat is stale or replayed")
 	}
 	return nil
@@ -467,7 +475,7 @@ func (service *Service) sendPrimaryHeartbeat(ctx context.Context, primary member
 		return nil, fmt.Errorf("create cluster synchronization request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Sable-Cluster-Signature", heartbeatSignature(statusKey, heartbeat))
+	service.setHeartbeatProof(request, statusKey, heartbeat)
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("synchronize with cluster primary: %w", err)
