@@ -236,3 +236,27 @@ func TestWriteServerLogEntriesAcceptsEmptyBatch(t *testing.T) {
 		t.Fatalf("WriteServerLogEntries(nil) error = %v", err)
 	}
 }
+
+// A search box matches what was typed, so % and _ are literal characters
+// rather than LIKE wildcards.
+func TestServerLogSearchTreatsWildcardsLiterally(t *testing.T) {
+	t.Parallel()
+
+	opened := openServerLogStore(t)
+	if err := opened.WriteServerLogEntries(context.Background(), []serverlog.Entry{
+		{OccurredAt: time.Now(), Level: slog.LevelInfo, Message: "cache 100% full"},
+		{OccurredAt: time.Now(), Level: slog.LevelInfo, Message: "zone loaded"},
+		{OccurredAt: time.Now(), Level: slog.LevelInfo, Message: "read_timeout reached"},
+	}); err != nil {
+		t.Fatalf("WriteServerLogEntries() error = %v", err)
+	}
+	for search, want := range map[string]int{"%": 1, "100%": 1, "_": 1, "z_ne": 0, `\`: 0} {
+		page, err := opened.ServerLogEntries(context.Background(), serverlog.Query{Search: search})
+		if err != nil {
+			t.Fatalf("ServerLogEntries(%q) error = %v", search, err)
+		}
+		if page.TotalEntries != want {
+			t.Fatalf("search %q matched %d entries; want %d", search, page.TotalEntries, want)
+		}
+	}
+}
