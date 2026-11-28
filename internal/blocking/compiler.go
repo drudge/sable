@@ -445,6 +445,9 @@ func ValidateURL(value string) error {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return errors.New("must use HTTP or HTTPS")
 	}
+	if NeedsAbuseCHKey(value) && !AbuseCHKeyAllowed(value) {
+		return ErrAbuseCHKeyHost
+	}
 	return nil
 }
 
