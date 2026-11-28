@@ -525,7 +525,7 @@ func (server *Server) renderAuthPage(
 	errorMessage string,
 	status int,
 ) {
-	token, err := server.preAuthTokens.issue()
+	token, err := server.preAuthTokens.issue(requestClientIP(request))
 	if err != nil {
 		server.logger.Error("issue authentication form token", "error", err)
 		http.Error(writer, "authentication form unavailable", http.StatusInternalServerError)

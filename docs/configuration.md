@@ -341,8 +341,8 @@ temporary, narrowly scoped exceptions. Forwarder and stub zones carry their own
 switch, so a private forwarder does not need a configuration-file exception; see
 [Authoritative zones](#authoritative-zones). Changing validation mode, anchors, or
 exceptions hot-reloads transactionally and starts with a clean response cache.
-Validation and managed-anchor state are included in `/api/v1/health`,
-`/api/v1/policy`, the dashboard footer, and the `sable_dnssec_*` Prometheus
+Validation and managed-anchor state are included in `/api/v1/health` (for
+callers with `metrics.read`), `/api/v1/policy`, the dashboard footer, and the `sable_dnssec_*` Prometheus
 counters and gauges.
 
 ## Local host overrides
