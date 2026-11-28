@@ -408,6 +408,17 @@ func (service *Service) syncFromPrimary(ctx context.Context) (syncErr error) {
 	return service.adoptSyncConfiguration(ctx, primary, configuration)
 }
 
+// localManifestAddresses returns the DNS addresses the manifest lists for this
+// node, or none while the manifest does not (yet, or any longer) name it, so a
+// heartbeat sent across a membership change cannot index past the list.
+func (service *Service) localManifestAddresses() []string {
+	index := slices.IndexFunc(service.manifest.Nodes, func(node member) bool { return node.ID == service.nodeID })
+	if index < 0 {
+		return nil
+	}
+	return service.manifest.Nodes[index].Addresses
+}
+
 // primaryHeartbeatLocked builds this replica's heartbeat for the primary,
 // carrying any alerts and lookups still waiting to reach it.
 func (service *Service) primaryHeartbeatLocked(updateStatus *NodeUpdateStatus, primary member, found bool) (Heartbeat, uint64, uint64) {
@@ -415,7 +426,7 @@ func (service *Service) primaryHeartbeatLocked(updateStatus *NodeUpdateStatus, p
 		Update: updateStatus,
 		NodeID: service.nodeID, Name: service.nodeName, AdvertiseURL: service.advertiseURL,
 		TrustAnchor: string(service.localTrustAnchorPEM), Version: service.version,
-		Addresses:         effectiveDNSAddresses(service.manifest.Nodes[slices.IndexFunc(service.manifest.Nodes, func(node member) bool { return node.ID == service.nodeID })].Addresses, service.dnsListeners),
+		Addresses:         effectiveDNSAddresses(service.localManifestAddresses(), service.dnsListeners),
 		AppliedGeneration: service.manifest.Generation,
 		StateDigest:       service.manifest.StateDigest,
 		UpSince:           service.startedAt, SentAt: service.clock(),
