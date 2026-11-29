@@ -365,6 +365,14 @@ func (service *ssoService) Save(ctx context.Context, settings config.OIDC, secre
 	return nil
 }
 
+// SetEnabled turns single sign-on on or off and leaves every other setting as
+// it is saved. Enabling still needs a stored client secret, as Save does.
+func (service *ssoService) SetEnabled(ctx context.Context, enabled bool) error {
+	settings := service.settings()
+	settings.Enabled = enabled
+	return service.Save(ctx, settings, "")
+}
+
 // Remove forgets the provider entirely, including its secret. Existing links
 // are left in the database: an operator who reconnects the same provider gets
 // their users back rather than a pile of duplicates, and an operator who does

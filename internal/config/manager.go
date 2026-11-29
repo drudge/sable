@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,64 +70,71 @@ func (manager *Manager) Update(ctx context.Context, mutate func(*Config) error) 
 	return nil
 }
 
+// cloneConfig returns a copy of source that shares no slice, map or pointer
+// with it, so an Update callback can change the candidate freely. It walks
+// the value by reflection rather than listing fields: the hand-kept list it
+// replaced missed DHCP scopes and alert watches, and every new slice field
+// was one more chance to forget.
 func cloneConfig(source Config) Config {
-	cloned := source
-	cloned.Resolver.RecursionClients = append([]string(nil), source.Resolver.RecursionClients...)
-	cloned.Server.DNSListen = append([]string(nil), source.Server.DNSListen...)
-	cloned.Resolver.Forwarders = append([]string(nil), source.Resolver.Forwarders...)
-	cloned.Resolver.RootHints = append([]string(nil), source.Resolver.RootHints...)
-	cloned.Resolver.DNSSECTrustAnchors = append([]string(nil), source.Resolver.DNSSECTrustAnchors...)
-	cloned.Resolver.DNSSECNegativeTrustAnchors = append([]string(nil), source.Resolver.DNSSECNegativeTrustAnchors...)
-	cloned.Resolver.Routes = make([]ForwardRoute, len(source.Resolver.Routes))
-	for index, route := range source.Resolver.Routes {
-		cloned.Resolver.Routes[index] = route
-		cloned.Resolver.Routes[index].Forwarders = append([]string(nil), route.Forwarders...)
+	return deepCopy(reflect.ValueOf(source)).Interface().(Config)
+}
+
+// deepCopy copies value, recursing into every exported field, element and
+// entry. A nil slice, map or pointer stays nil and an empty one stays empty,
+// because callers tell the two apart. Unexported fields (time.Time's, for
+// example) are copied as they are.
+func deepCopy(value reflect.Value) reflect.Value {
+	switch value.Kind() {
+	case reflect.Slice:
+		if value.IsNil() {
+			return value
+		}
+		copied := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+		for index := range value.Len() {
+			copied.Index(index).Set(deepCopy(value.Index(index)))
+		}
+		return copied
+	case reflect.Array:
+		copied := reflect.New(value.Type()).Elem()
+		for index := range value.Len() {
+			copied.Index(index).Set(deepCopy(value.Index(index)))
+		}
+		return copied
+	case reflect.Map:
+		if value.IsNil() {
+			return value
+		}
+		copied := reflect.MakeMapWithSize(value.Type(), value.Len())
+		for iterator := value.MapRange(); iterator.Next(); {
+			copied.SetMapIndex(iterator.Key(), deepCopy(iterator.Value()))
+		}
+		return copied
+	case reflect.Pointer:
+		if value.IsNil() {
+			return value
+		}
+		copied := reflect.New(value.Type().Elem())
+		copied.Elem().Set(deepCopy(value.Elem()))
+		return copied
+	case reflect.Interface:
+		if value.IsNil() {
+			return value
+		}
+		copied := reflect.New(value.Type()).Elem()
+		copied.Set(deepCopy(value.Elem()))
+		return copied
+	case reflect.Struct:
+		copied := reflect.New(value.Type()).Elem()
+		copied.Set(value)
+		for index := range value.NumField() {
+			if field := copied.Field(index); field.CanSet() {
+				field.Set(deepCopy(value.Field(index)))
+			}
+		}
+		return copied
+	default:
+		return value
 	}
-	cloned.Resolver.Hosts = make([]HostOverride, len(source.Resolver.Hosts))
-	for index, host := range source.Resolver.Hosts {
-		cloned.Resolver.Hosts[index] = host
-		cloned.Resolver.Hosts[index].Addresses = append([]string(nil), host.Addresses...)
-	}
-	cloned.TSIGKeys = append([]TSIGKey(nil), source.TSIGKeys...)
-	cloned.Clients = append([]Client(nil), source.Clients...)
-	cloned.Blocking.Domains = append([]string(nil), source.Blocking.Domains...)
-	cloned.Blocking.AllowedDomains = append([]string(nil), source.Blocking.AllowedDomains...)
-	cloned.Blocking.Lists = append([]BlockList(nil), source.Blocking.Lists...)
-	cloned.Blocking.CustomAddresses = append([]string(nil), source.Blocking.CustomAddresses...)
-	cloned.Blocking.BypassClients = append([]string(nil), source.Blocking.BypassClients...)
-	cloned.Blocking.DefaultLists = append([]string(nil), source.Blocking.DefaultLists...)
-	cloned.Blocking.RuleSets = cloneRuleSets(source.Blocking.RuleSets)
-	cloned.Blocking.Holds = append([]Hold(nil), source.Blocking.Holds...)
-	cloned.EncryptedDNS.DoTListen = append([]string(nil), source.EncryptedDNS.DoTListen...)
-	cloned.EncryptedDNS.DoHListen = append([]string(nil), source.EncryptedDNS.DoHListen...)
-	cloned.EncryptedDNS.DoQListen = append([]string(nil), source.EncryptedDNS.DoQListen...)
-	cloned.EncryptedDNS.ACME.Domains = append([]string(nil), source.EncryptedDNS.ACME.Domains...)
-	cloned.DynamicDNS.Records = append([]DynamicDNSRecord(nil), source.DynamicDNS.Records...)
-	cloned.DynamicDNS.Publishers = make([]DynamicDNSPublisher, len(source.DynamicDNS.Publishers))
-	for index, publisher := range source.DynamicDNS.Publishers {
-		cloned.DynamicDNS.Publishers[index] = publisher
-		cloned.DynamicDNS.Publishers[index].Records = append([]DynamicDNSRecord(nil), publisher.Records...)
-	}
-	cloned.MCP.Tools = append([]string(nil), source.MCP.Tools...)
-	cloned.UniFi.Sources = append([]string(nil), source.UniFi.Sources...)
-	cloned.UniFi.Networks = append([]UniFiNetwork(nil), source.UniFi.Networks...)
-	cloned.OIDC.Scopes = append([]string(nil), source.OIDC.Scopes...)
-	cloned.OIDC.DefaultRoles = append([]string(nil), source.OIDC.DefaultRoles...)
-	cloned.OIDC.RoleMappings = append([]OIDCRoleMapping(nil), source.OIDC.RoleMappings...)
-	// Insights.Findings holds only modes and limits, so copying the struct is
-	// a deep copy. Anything shared that is added to it needs copying here.
-	cloned.Insights.Findings = source.Insights.Findings
-	cloned.Insights.Webhook.Headers = append([]AlertHeader(nil), source.Insights.Webhook.Headers...)
-	cloned.Alerts.Destinations = make([]AlertDestination, len(source.Alerts.Destinations))
-	for index, destination := range source.Alerts.Destinations {
-		cloned.Alerts.Destinations[index] = destination
-		cloned.Alerts.Destinations[index].Sends = append([]string(nil), destination.Sends...)
-		cloned.Alerts.Destinations[index].Headers = append([]AlertHeader(nil), destination.Headers...)
-	}
-	if source.Alerts.Destinations == nil {
-		cloned.Alerts.Destinations = nil
-	}
-	return cloned
 }
 
 func replaceConfigurationFile(path string, contents []byte, mode os.FileMode) error {
