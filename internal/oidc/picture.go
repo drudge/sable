@@ -62,8 +62,10 @@ var pictureTypes = map[string]string{
 // The URL comes from the identity provider, which the operator configured and
 // Sable already trusts to assert who somebody is, so it is fetched as given
 // rather than pinned to the issuer's own host: Google, Entra, and Gravatar all
-// serve avatars from a different hostname than they sign tokens with. What is
-// not trusted is the response. It is read under a byte cap, the bytes must
+// serve avatars from a different hostname than they sign tokens with. Many
+// providers let a user set their own picture URL, though, so it goes through
+// PictureClient, which the caller keeps off this host. What is not trusted
+// is the response. It is read under a byte cap, the bytes must
 // decode as one of three raster formats, and the stored content type comes
 // from what the decoder recognised rather than from the provider's header.
 //
@@ -82,7 +84,7 @@ func (provider *Provider) FetchPicture(ctx context.Context, pictureURL string) (
 	}
 	request.Header.Set("Accept", "image/png, image/jpeg, image/gif")
 	request.Header.Set("User-Agent", provider.fetcher.agent)
-	response, err := provider.fetcher.client.Do(request)
+	response, err := provider.pictures.Do(request)
 	if err != nil {
 		return Picture{}, err
 	}

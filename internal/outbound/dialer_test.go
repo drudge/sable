@@ -57,7 +57,7 @@ func TestHTTPClientResolvesThroughSable(t *testing.T) {
 	}))
 	defer server.Close()
 	resolver := &fakeResolver{addresses: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
-	client := HTTPClient(resolver, 5*time.Second)
+	client := HTTPClient(resolver, 5*time.Second, Anywhere)
 
 	if body := get(t, client, "http://releases.sable.invalid:"+serverPort(t, server)+"/"); body != "ok" {
 		t.Fatalf("body = %q, want ok", body)
@@ -75,7 +75,7 @@ func TestDialerFallsBackToTheHostResolver(t *testing.T) {
 		_, _ = io.WriteString(writer, "ok")
 	}))
 	defer server.Close()
-	client := HTTPClient(&fakeResolver{err: errors.New("DNS runtime is unavailable")}, 5*time.Second)
+	client := HTTPClient(&fakeResolver{err: errors.New("DNS runtime is unavailable")}, 5*time.Second, Anywhere)
 
 	if body := get(t, client, "http://localhost:"+serverPort(t, server)+"/"); body != "ok" {
 		t.Fatalf("body = %q, want ok", body)
@@ -96,7 +96,7 @@ func TestDialerTriesTheNextAddress(t *testing.T) {
 	// 127.0.0.2 has nothing listening on this port on Linux, and is not
 	// routable at all on macOS; either way the dial fails fast.
 	resolver := &fakeResolver{addresses: []netip.Addr{netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("127.0.0.1")}}
-	dialer := NewDialer(resolver)
+	dialer := NewDialer(resolver, Anywhere)
 	dialer.dialer.Timeout = 5 * time.Second
 
 	connection, err := dialer.DialContext(context.Background(), "tcp", net.JoinHostPort("example.invalid", port))

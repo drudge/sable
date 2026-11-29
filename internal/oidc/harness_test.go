@@ -39,6 +39,8 @@ type fakeProvider struct {
 	authMethods []string
 	// omitIDToken makes the token endpoint answer without an id_token.
 	omitIDToken bool
+	// endSession overrides the advertised end-session endpoint.
+	endSession string
 	// userInfo is served from the UserInfo endpoint when non-nil.
 	userInfo map[string]any
 
@@ -92,13 +94,17 @@ func (provider *fakeProvider) serveDiscovery(writer http.ResponseWriter, _ *http
 	if methods == nil {
 		methods = []string{"client_secret_post", "client_secret_basic"}
 	}
+	endSession := provider.endSession
+	if endSession == "" {
+		endSession = provider.issuer() + "/logout"
+	}
 	writeJSON(writer, map[string]any{
 		"issuer":                                provider.issuer(),
 		"authorization_endpoint":                provider.issuer() + "/authorize",
 		"token_endpoint":                        provider.issuer() + "/token",
 		"userinfo_endpoint":                     provider.issuer() + "/userinfo",
 		"jwks_uri":                              provider.issuer() + "/jwks",
-		"end_session_endpoint":                  provider.issuer() + "/logout",
+		"end_session_endpoint":                  endSession,
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": methods,
 		"id_token_signing_alg_values_supported": []string{"RS256", "ES256"},

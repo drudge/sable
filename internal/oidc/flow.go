@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -32,8 +33,12 @@ type Config struct {
 	DiscoveryInterval time.Duration
 
 	HTTPClient *http.Client
-	UserAgent  string
-	Now        func() time.Time
+	// PictureClient downloads profile pictures. The picture URL is a claim
+	// the identity can often set for itself, so it gets a client that cannot
+	// reach this host. Nil uses HTTPClient.
+	PictureClient *http.Client
+	UserAgent     string
+	Now           func() time.Time
 }
 
 // Provider is a configured relying party. It is safe for concurrent use and is
@@ -41,6 +46,7 @@ type Config struct {
 type Provider struct {
 	config    Config
 	fetcher   *fetcher
+	pictures  *http.Client
 	discovery *discoveryCache
 	keys      *keyCache
 	now       func() time.Time
@@ -94,6 +100,7 @@ func New(config Config) (*Provider, error) {
 	return &Provider{
 		config:    config,
 		fetcher:   fetch,
+		pictures:  cmp.Or(config.PictureClient, fetch.client),
 		discovery: newDiscoveryCache(fetch, config.Issuer, config.DiscoveryInterval, config.Now),
 		keys:      newKeyCache(fetch, config.Now),
 		now:       config.Now,
