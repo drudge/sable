@@ -353,25 +353,14 @@ func exchangeIncrementalZoneTransfer(
 	if err != nil {
 		return nil, err
 	}
-	defer transfer.Close()
-	var records []dns.RR
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case envelope, open := <-envelopes:
-			if !open {
-				if len(records) == 0 {
-					return nil, errors.New("IXFR returned no records")
-				}
-				return records, nil
-			}
-			if envelope.Error != nil {
-				return nil, envelope.Error
-			}
-			records = append(records, envelope.RR...)
-		}
+	records, err := receiveTransfer(ctx, transfer, envelopes)
+	if err != nil {
+		return nil, err
 	}
+	if len(records) == 0 {
+		return nil, errors.New("IXFR returned no records")
+	}
+	return records, nil
 }
 
 // RefreshZone synchronizes an existing secondary or stub zone. Secondary zones
@@ -778,7 +767,33 @@ func exchangeZoneTransfer(
 	if err != nil {
 		return nil, err
 	}
-	defer transfer.Close()
+	records, err := receiveTransfer(ctx, transfer, envelopes)
+	if err != nil {
+		return nil, err
+	}
+	if len(records) < 2 || records[0].Header().Rrtype != dns.TypeSOA || records[len(records)-1].Header().Rrtype != dns.TypeSOA {
+		return nil, errors.New("AXFR did not contain opening and closing SOA records")
+	}
+	return records[:len(records)-1], nil
+}
+
+// maximumTransferRecords bounds one inbound AXFR or IXFR. A primary that
+// streams without end would otherwise grow the secondary until it runs out of
+// memory. Half a million records is far past any zone Sable is meant to hold.
+const maximumTransferRecords = 500_000
+
+// receiveTransfer collects an inbound transfer's records. However it stops,
+// it closes the connection and drains the envelopes, so the dns.Transfer
+// goroutine, blocked sending on an unbuffered channel, can exit instead of
+// leaking when ctx is cancelled or the transfer is refused part way.
+func receiveTransfer(ctx context.Context, transfer *dns.Transfer, envelopes chan *dns.Envelope) ([]dns.RR, error) {
+	defer func() {
+		_ = transfer.Close()
+		go func() {
+			for range envelopes {
+			}
+		}()
+	}()
 	var records []dns.RR
 	for {
 		select {
@@ -786,13 +801,13 @@ func exchangeZoneTransfer(
 			return nil, ctx.Err()
 		case envelope, open := <-envelopes:
 			if !open {
-				if len(records) < 2 || records[0].Header().Rrtype != dns.TypeSOA || records[len(records)-1].Header().Rrtype != dns.TypeSOA {
-					return nil, errors.New("AXFR did not contain opening and closing SOA records")
-				}
-				return records[:len(records)-1], nil
+				return records, nil
 			}
 			if envelope.Error != nil {
 				return nil, envelope.Error
+			}
+			if len(records)+len(envelope.RR) > maximumTransferRecords {
+				return nil, fmt.Errorf("transfer has more than %d records", maximumTransferRecords)
 			}
 			records = append(records, envelope.RR...)
 		}
@@ -841,6 +856,23 @@ func uniqueZoneRR(records []dns.RR) []dns.RR {
 	return result
 }
 
+// presentationRData returns everything after the owner, TTL, class and type
+// fields of a record in presentation form, exactly as written. The header is
+// skipped field by field rather than matched against Header().String(),
+// because unknown types (RFC 3597) print their own CLASSn header.
+func presentationRData(line string) string {
+	rest := line
+	for range 4 {
+		rest = strings.TrimLeft(rest, " \t")
+		end := strings.IndexAny(rest, " \t")
+		if end < 0 {
+			return ""
+		}
+		rest = rest[end:]
+	}
+	return strings.TrimSpace(rest)
+}
+
 func zoneRecordsFromRR(zoneName string, records []dns.RR) ([]ZoneRecord, error) {
 	result := make([]ZoneRecord, 0, len(records))
 	for _, record := range uniqueZoneRR(records) {
@@ -852,14 +884,18 @@ func zoneRecordsFromRR(zoneName string, records []dns.RR) ([]ZoneRecord, error) 
 		if owner != zoneName {
 			name = strings.TrimSuffix(owner, "."+zoneName)
 		}
-		fields := strings.Fields(record.String())
-		if len(fields) < 5 {
+		// Cut the presentation header off the front rather than splitting on
+		// whitespace: re-joining fields collapsed runs of spaces inside TXT
+		// strings, which changed the data and broke RRSIGs on signed
+		// secondaries.
+		value := presentationRData(record.String())
+		if value == "" {
 			return nil, fmt.Errorf("invalid transferred record %q", record.String())
 		}
 		recordType := dns.Type(record.Header().Rrtype).String()
 		result = append(result, ZoneRecord{
 			Name: name, Type: recordType,
-			Value: strings.Join(fields[4:], " "), TTL: record.Header().Ttl,
+			Value: value, TTL: record.Header().Ttl,
 		})
 	}
 	return result, nil

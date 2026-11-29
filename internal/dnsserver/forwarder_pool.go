@@ -383,11 +383,12 @@ func (pool *forwarderPool) reapIdle(now time.Time) {
 }
 
 // put returns a healthy connection to the idle pool, or closes it when the pool
-// for that endpoint is already full.
+// for that endpoint is already full or the pool has been closed (a query that
+// finishes after Close must not park a connection nobody will ever close).
 func (pool *forwarderPool) put(key string, connection *dns.Conn) {
 	pool.mu.Lock()
 	connections := pool.idle[key]
-	if len(connections) >= pool.maxIdlePerHost {
+	if pool.closed || len(connections) >= pool.maxIdlePerHost {
 		pool.mu.Unlock()
 		_ = connection.Close()
 		return
