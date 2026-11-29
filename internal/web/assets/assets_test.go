@@ -583,12 +583,31 @@ func TestQueryLogToolbarUsesAvailableCompactWidth(t *testing.T) {
 	stylesheet := manifest["app.css"].content
 	for _, expected := range []string{
 		"@container page (min-width: 561px) and (max-width: 960px)",
-		".query-logs-toolbar { align-items: center; flex-direction: row; }",
-		".query-logs-toolbar .logs-toolbar-actions { display: flex; flex: none; }",
+		".sidebar-collapsed .logs-toolbar, .sidebar-collapsed .logs-toolbar > div:first-child { align-items: center; flex-direction: row; }",
+		".sidebar-collapsed .logs-toolbar .logs-toolbar-actions { display: flex; flex: none; }",
 	} {
 		if !strings.Contains(stylesheet, expected) {
 			t.Errorf("compact query-log toolbar does not use available horizontal space: missing %q", expected)
 		}
+	}
+}
+
+// Both log cards share one header layout, so "Runtime Log" holds one line on a
+// phone just like "DNS Query Log" does.
+func TestLogTitlesShareOneHeaderLayout(t *testing.T) {
+	t.Parallel()
+
+	stylesheet := manifest["app.css"].content
+	for _, expected := range []string{
+		".logs-toolbar h2, .logs-toolbar .log-total { white-space: nowrap; }",
+		".logs-toolbar, .logs-toolbar > div:first-child { align-items: stretch; flex-direction: column; }",
+	} {
+		if !strings.Contains(stylesheet, expected) {
+			t.Errorf("log card headers do not share a layout: missing %q", expected)
+		}
+	}
+	if strings.Contains(stylesheet, ".query-logs-toolbar h2") || strings.Contains(stylesheet, ".query-logs-toolbar > div:first-child") {
+		t.Error("the query-log header keeps a layout rule the runtime header does not get")
 	}
 }
 
