@@ -923,7 +923,7 @@ func TestReplicaSynchronizationEndpointDoesNotCreateMembershipGeneration(t *test
 		Version: "changed", Addresses: []string{"192.0.2.99"}, AppliedGeneration: before.Generation,
 		StateDigest: replica.manifest.StateDigest, UpSince: time.Now(), SentAt: time.Now(),
 	}
-	if _, err := replica.Synchronize(context.Background(), heartbeat, heartbeatSignature(replica.manifest.StatusKey, heartbeat)); err != nil {
+	if _, err := replica.SynchronizeWithProof(context.Background(), heartbeat, signedProof(primary, replica.manifest.StatusKey, heartbeat)); err != nil {
 		t.Fatal(err)
 	}
 	after := replica.Snapshot()
@@ -1526,6 +1526,7 @@ func (roundTripper serviceRoundTripper) RoundTrip(request *http.Request) (*http.
 		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
 			return nil, err
 		}
+		input.SigningKey = JoinSigningKeyFrom(request.Header)
 		configuration, err := roundTripper.primary.Enroll(request.Context(), input)
 		body = configuration
 		status = http.StatusCreated
@@ -1538,7 +1539,7 @@ func (roundTripper serviceRoundTripper) RoundTrip(request *http.Request) (*http.
 		if err := json.NewDecoder(request.Body).Decode(&heartbeat); err != nil {
 			return nil, err
 		}
-		configuration, err := roundTripper.primary.Synchronize(request.Context(), heartbeat, request.Header.Get("X-Sable-Cluster-Signature"))
+		configuration, err := roundTripper.primary.SynchronizeWithProof(request.Context(), heartbeat, HeartbeatProofFrom(request.Header))
 		body = configuration
 		if err != nil {
 			body = map[string]string{"error": err.Error()}

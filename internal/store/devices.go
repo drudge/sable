@@ -639,13 +639,14 @@ func (store *Store) ClientNamesMatching(ctx context.Context, since time.Time, su
 		conditions = append(conditions, "name_key IN ("+strings.Join(exact, ", ")+")")
 	}
 	for _, suffix := range suffixes {
-		arguments = append(arguments, "%."+strings.ToLower(suffix))
-		conditions = append(conditions, "name_key LIKE "+store.placeholder(len(arguments)))
+		arguments = append(arguments, "%."+escapeLike(strings.ToLower(suffix)))
+		conditions = append(conditions, "name_key LIKE "+store.placeholder(len(arguments))+` ESCAPE '\'`)
 	}
 	for _, label := range labels {
-		for _, pattern := range []string{strings.ToLower(label) + "%", "%." + strings.ToLower(label) + "%"} {
+		escaped := escapeLike(strings.ToLower(label))
+		for _, pattern := range []string{escaped + "%", "%." + escaped + "%"} {
 			arguments = append(arguments, pattern)
-			conditions = append(conditions, "name_key LIKE "+store.placeholder(len(arguments)))
+			conditions = append(conditions, "name_key LIKE "+store.placeholder(len(arguments))+` ESCAPE '\'`)
 		}
 	}
 	arguments = append(arguments, maximumClientNameMatches)

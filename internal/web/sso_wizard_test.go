@@ -29,6 +29,8 @@ type fakeSSOAdmin struct {
 	saved     config.OIDC
 	saveCalls int
 	secrets   []string
+	// enabledCalls records each SetEnabled.
+	enabledCalls []bool
 }
 
 func (fake *fakeSSOAdmin) Status(context.Context) SSOStatusView { return fake.status }
@@ -41,6 +43,11 @@ func (fake *fakeSSOAdmin) Save(_ context.Context, settings config.OIDC, _ string
 	}
 	fake.saved = settings
 	return nil
+}
+
+func (fake *fakeSSOAdmin) SetEnabled(_ context.Context, enabled bool) error {
+	fake.enabledCalls = append(fake.enabledCalls, enabled)
+	return fake.saveErr
 }
 
 func (fake *fakeSSOAdmin) Remove(context.Context) error { return nil }

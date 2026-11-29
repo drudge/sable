@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -110,6 +111,10 @@ type Options struct {
 	Replicator           StateReplicator
 	Version              string
 	StartedAt            time.Time
+	// Sealer encrypts the state snapshot and this node's signing key on
+	// disk. Production passes the secret vault; nil keeps them in the clear,
+	// which only tests do.
+	Sealer Sealer
 }
 
 type LocalConfiguration struct {
@@ -176,6 +181,10 @@ type member struct {
 	Role         string    `json:"role"`
 	Version      string    `json:"version"`
 	CreatedAt    time.Time `json:"created_at"`
+	// SigningKey is the member's Ed25519 public key. Once it is set, the
+	// member's heartbeats and probes must carry a signature under it, and
+	// the shared status key no longer proves who sent them.
+	SigningKey string `json:"signing_key,omitempty"`
 }
 
 type manifest struct {
@@ -192,6 +201,16 @@ type manifest struct {
 	StatusKey   string    `json:"status_key"`
 	StateDigest string    `json:"state_digest,omitempty"`
 	Nodes       []member  `json:"nodes"`
+	// RetiredStatusKeys are status keys replaced when a member was removed.
+	// They tell a removed node it is gone (410) and, for two minutes, still
+	// admit members that do not sign with their own key yet. They stay on
+	// this node: no member is ever sent them.
+	RetiredStatusKeys []retiredStatusKey `json:"retired_status_keys,omitempty"`
+}
+
+type retiredStatusKey struct {
+	Key       string    `json:"key"`
+	RetiredAt time.Time `json:"retired_at"`
 }
 
 type Service struct {
@@ -211,6 +230,9 @@ type Service struct {
 	trustAnchorFile                string
 	trustAnchorPEM                 []byte
 	localTrustAnchorPEM            []byte
+	sealer                         Sealer
+	signingKey                     ed25519.PrivateKey
+	signingPublic                  string
 	version                        string
 	startedAt                      time.Time
 	manifest                       *manifest
@@ -325,8 +347,14 @@ func Open(options Options) (*Service, error) {
 		return nil, err
 	}
 	baseHTTPClient = faultinject.HTTPClient(baseHTTPClient)
+	signingKey, err := loadOrCreateSigningKey(options.DataDirectory, options.Sealer)
+	if err != nil {
+		return nil, err
+	}
 	service := &Service{
-		directory: options.DataDirectory, nodeID: nodeID,
+		sealer: options.Sealer, signingKey: signingKey,
+		signingPublic: encodeSigningKey(signingKey.Public().(ed25519.PublicKey)),
+		directory:     options.DataDirectory, nodeID: nodeID,
 		nodeName: strings.TrimSpace(options.NodeName), configuredName: strings.TrimSpace(options.NodeName),
 		advertiseURL:                   strings.TrimRight(strings.TrimSpace(options.AdvertiseURL), "/"),
 		httpsListen:                    strings.TrimSpace(options.HTTPSListen),
@@ -364,7 +392,7 @@ func Open(options Options) (*Service, error) {
 		}
 	}
 	if service.manifest != nil && service.manifest.StateDigest != "" {
-		if _, err := readStateSnapshot(service.directory, service.manifest.StateDigest); err != nil {
+		if _, err := readStateSnapshot(service.directory, service.manifest.StateDigest, service.sealer); err != nil {
 			return nil, err
 		}
 	}
@@ -509,10 +537,11 @@ func (service *Service) Initialize(ctx context.Context, domain string, addresses
 			ID: service.nodeID, Name: service.nodeName, AdvertiseURL: service.advertiseURL,
 			TrustAnchor: string(service.localTrustAnchorPEM),
 			Addresses:   normalizedAddresses, Role: RolePrimary, Version: service.version, CreatedAt: now,
+			SigningKey: service.signingPublic,
 		}},
 	}
 	if stateDigest != "" {
-		if err := writeStateSnapshot(service.directory, stateDigest, stateContents); err != nil {
+		if err := writeStateSnapshot(service.directory, stateDigest, stateContents, service.sealer); err != nil {
 			return err
 		}
 	}
@@ -623,6 +652,18 @@ func (service *Service) Remove(_ context.Context, nodeID string) error {
 	candidate.Generation++
 	candidate.UpdatedAt = service.clock()
 	candidate.Nodes = slices.DeleteFunc(candidate.Nodes, func(node member) bool { return node.ID == nodeID })
+	// The removed node knows the status key, so replace it. Members get the
+	// new one in their next sync response; see retiredStatusKeyGrace for the
+	// ones that still sign with it.
+	statusKey, err := newStatusKey()
+	if err != nil {
+		return fmt.Errorf("generate cluster status key: %w", err)
+	}
+	candidate.RetiredStatusKeys = append(candidate.RetiredStatusKeys, retiredStatusKey{Key: candidate.StatusKey, RetiredAt: candidate.UpdatedAt})
+	if len(candidate.RetiredStatusKeys) > maximumRetiredStatusKeys {
+		candidate.RetiredStatusKeys = slices.Clone(candidate.RetiredStatusKeys[len(candidate.RetiredStatusKeys)-maximumRetiredStatusKeys:])
+	}
+	candidate.StatusKey = statusKey
 	if err := writeManifest(service.directory, candidate); err != nil {
 		return err
 	}
@@ -942,6 +983,7 @@ func cloneManifest(source *manifest) *manifest {
 		return nil
 	}
 	cloned := *source
+	cloned.RetiredStatusKeys = slices.Clone(source.RetiredStatusKeys)
 	cloned.Nodes = make([]member, len(source.Nodes))
 	copy(cloned.Nodes, source.Nodes)
 	for index := range cloned.Nodes {

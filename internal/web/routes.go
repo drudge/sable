@@ -417,7 +417,8 @@ func routeTable() []route {
 		{pattern: "GET /ui/backup/local", handler: (*Server).downloadLocalBackup, perm: auth.PermissionBackupCreate},
 		{pattern: "POST /ui/backup/delete-local", handler: (*Server).deleteLocalBackup, perm: auth.PermissionBackupCreate},
 		{pattern: "POST /ui/backup/schedule", handler: (*Server).updateBackupSchedule, perm: auth.PermissionBackupCreate},
-		{pattern: "POST /ui/backup/restart", handler: (*Server).restartServer, perm: auth.PermissionBackupCreate},
+		// Restarting finishes a restore, so it takes the restore permission.
+		{pattern: "POST /ui/backup/restart", handler: (*Server).restartServer, perm: auth.PermissionBackupRestore},
 		{pattern: "POST /ui/backup/restore", handler: (*Server).restoreBackup, perm: auth.PermissionBackupRestore,
 			bodyLimit: maximumBackupUploadBytes, bodyTimeout: webReadTimeout},
 		{pattern: "POST /ui/backup/restore-local", handler: (*Server).restoreLocalBackup, perm: auth.PermissionBackupRestore},
