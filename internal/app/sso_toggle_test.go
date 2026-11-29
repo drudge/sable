@@ -29,7 +29,7 @@ func TestSSOToggleKeepsEverySavedSetting(t *testing.T) {
 	if err := secrets.Put(ctx, "client-secret"); err != nil {
 		t.Fatal(err)
 	}
-	service := newSSOService(manager, secrets, nil, slog.Default())
+	service := newSSOService(manager, secrets, nil, slog.Default(), nil)
 	want := manager.Current().Config.OIDC
 
 	if err := service.SetEnabled(ctx, false); err != nil {
