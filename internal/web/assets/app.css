@@ -391,6 +391,15 @@ button { cursor: pointer; }
 @media (display-mode: standalone) and (min-width: 860px) and (max-width: 875px) and (min-height: 660px) and (max-height: 680px) {
   :root { --book-fold: calc(50vw + 42px); }
 }
+/* Folded, the Duo draws the same status rail over the top right of a Home
+   Screen app instead: from about 391pt across its 466pt glass, down to about
+   240pt, again with no inset reported. The controls that live up there, the
+   header's search, a page's header actions and a dialog's close button, step
+   left of it by the rail's width. */
+:root { --status-rail: 0px; }
+@media (display-mode: standalone) and (min-width: 460px) and (max-width: 472px) and (min-height: 660px) and (max-height: 690px) {
+  :root { --status-rail: 84px; }
+}
 .book-pages:not(.sidebar-collapsed) { --page-width: calc(100vw - var(--book-fold) - var(--book-crease)); }
 .book-pages:not(.sidebar-collapsed) .app-shell { gap: 0; padding: 0; }
 .book-pages:not(.sidebar-collapsed) .sidebar { top: 0; width: var(--book-fold); height: 100dvh; max-height: none; flex-basis: var(--book-fold); padding: var(--space-3) var(--space-4); }
@@ -1092,7 +1101,7 @@ dialog[open]::backdrop {
 .dialog-header { display: grid; gap: var(--space-2); text-align: left; }
 .dialog-header h2 { margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1; }
 .dialog-header p { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; line-height: 1.45; }
-.dialog-close { position: absolute; top: 1rem; right: 1rem; display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 50%; background: transparent; opacity: 0.7; }
+.dialog-close { position: absolute; top: 1rem; right: calc(1rem + var(--status-rail)); display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 50%; background: transparent; opacity: 0.7; }
 .dialog-close:hover { background: var(--accent); opacity: 1; }
 .dialog-close .nav-icon { width: 1rem; height: 1rem; }
 .custom-server-fields { display: grid; gap: var(--space-4); padding-block: var(--space-2); }
@@ -1164,7 +1173,7 @@ button.top-stats-row { width: 100%; border-width: 0 0 1px; background: none; col
 .dark .tip-box { border-color: #1e40af; background: rgb(23 37 84 / 0.2); color: #dbeafe; }
 
 .cache-page { width: 100%; }
-.page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding-right: var(--status-rail); }
 .page-heading h1 { margin: 0; font-size: 1.875rem; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2; }
 .page-heading p { margin: var(--space-2) 0 0; color: var(--muted-foreground); font-size: 1rem; }
 .cache-layout { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(18rem, 1fr); gap: var(--space-6); align-items: start; }
@@ -2092,7 +2101,7 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
   .mobile-header { position: sticky; top: 0; z-index: 15; display: flex; height: 3.5rem; align-items: center; justify-content: center; border-bottom: 1px solid var(--border); background: var(--background); transition: transform 180ms ease; }
   .mobile-header button { position: absolute; left: 1rem; display: grid; width: 2.75rem; height: 2.75rem; place-items: center; border: 0; border-radius: 50%; background: transparent; }
 	.mobile-header [data-sidebar-toggle] .nav-icon { width: 1.25rem; height: 1.25rem; }
-	.mobile-header .mobile-command-palette-trigger { right: 1rem; left: auto; }
+	.mobile-header .mobile-command-palette-trigger { right: calc(1rem + var(--status-rail)); left: auto; }
   .mobile-header-brand { display: inline-flex; height: 2.75rem; align-items: center; border-radius: 0.375rem; padding-inline: var(--space-3); font-size: 1.125rem; font-weight: 700; }
   .mobile-header-hidden .mobile-header { transform: translateY(-100%); }
   /* Under the status bar the header grows by the top inset and keeps its row
@@ -3132,7 +3141,7 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 /* The count belongs beside the heading at every width: only the filter
    tokens after it are allowed to wrap onto a line of their own. */
 .log-title { display: flex; min-width: 0; align-items: baseline; gap: .6rem; }
-.logs-toolbar > div:first-child { min-width: 0; gap: var(--space-3); }
+.logs-toolbar > div:first-child { min-width: 0; flex-wrap: wrap; gap: var(--space-3); }
 /* The heading shares its text baseline with the count beside it, so the icon
    centres itself on the line instead of setting the heading's baseline. */
 .logs-toolbar h2 { align-items: baseline; gap: var(--space-2); margin: 0; font-size: 1rem; }
@@ -3163,8 +3172,9 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 /* The open filter bar already spells the filters out, so the tokens stand in
    for it only while it is closed. */
 .logs-card:has(.query-log-filters:not([hidden])) .query-filter-tokens { display: none; }
-.query-logs-toolbar > div:first-child { flex-wrap: wrap; }
-.query-logs-toolbar h2, .logs-toolbar .log-total { white-space: nowrap; }
+/* Neither title wraps: "Runtime Log" broke onto two lines on iPhone while
+   "DNS Query Log" held, because only the query heading was kept on one line. */
+.logs-toolbar h2, .logs-toolbar .log-total { white-space: nowrap; }
 .query-filter-token { display: inline-flex; max-width: 22rem; align-items: center; gap: .3rem; border: 1px solid var(--border); border-radius: 999px; background: color-mix(in oklch, var(--muted) 60%, transparent); padding: .12rem .3rem .12rem .55rem; font-size: .72rem; line-height: 1.6; }
 .query-filter-token b { color: var(--muted-foreground); font-weight: 500; }
 .query-filter-token > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -3295,7 +3305,7 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 	.query-detail-dialog { top: max(var(--space-3), env(safe-area-inset-top)); height: auto; border-top: 1px solid var(--border); }
 }
 @keyframes query-detail-in { from { opacity: 0; translate: 1rem 0; } to { opacity: 1; translate: 0 0; } }
-.query-detail-header { position: relative; display: flex; min-height: 5rem; align-items: center; border-bottom: 1px solid var(--border); padding: var(--space-4) 3.5rem var(--space-4) var(--space-5); }
+.query-detail-header { position: relative; display: flex; min-height: 5rem; align-items: center; border-bottom: 1px solid var(--border); padding: var(--space-4) calc(3.5rem + var(--status-rail)) var(--space-4) var(--space-5); }
 .query-detail-header > div { display: grid; min-width: 0; gap: .2rem; }
 .query-detail-header span { color: var(--muted-foreground); font-size: .6875rem; font-weight: 600; letter-spacing: .055em; text-transform: uppercase; }
 .query-detail-range { white-space: nowrap; }
@@ -3423,8 +3433,7 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 	/* The heading and its controls stop sharing a line here rather than at the
 	   phone breakpoint: on one line this narrow the buttons sit on top of the
 	   entry count. */
-	.logs-toolbar { align-items: stretch; flex-direction: column; }
-	.query-logs-toolbar > div:first-child { align-items: stretch; flex-direction: column; }
+	.logs-toolbar, .logs-toolbar > div:first-child { align-items: stretch; flex-direction: column; }
 	/* The runtime line drops to two columns at the same width, so the attribute
 	   text stops being squeezed into a hand's width of column. */
 	.runtime-log-line { grid-template-columns: 1fr 3.5rem; gap: var(--space-1) var(--space-3); padding-block: .4rem; }
@@ -3502,12 +3511,11 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 	.user-footer-actions .button { flex: 1; }
 	.settings-blocking-actions { align-items: stretch; flex-direction: column-reverse; }
 	.settings-blocking-actions .button { justify-content: center; }
-	.logs-toolbar { align-items: stretch; flex-direction: column; }
+	.logs-toolbar, .logs-toolbar > div:first-child { align-items: stretch; flex-direction: column; }
 	.logs-toolbar-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.runtime-level-field { width: 100%; }
 	.query-filter-grid { grid-template-columns: 1fr; }
 	.query-filter-wide { grid-column: auto; }
-	.query-logs-toolbar > div:first-child { align-items: stretch; flex-direction: column; }
 	.query-log-table-scroll { max-height: none; }
 	.logs-pagination { align-items: flex-end; flex-wrap: wrap; justify-content: space-between; }
 }
@@ -3522,12 +3530,8 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 /* A collapsed desktop sidebar returns enough width to keep either log title and
    its controls together even while the viewport is in the tablet range. */
 @container page (min-width: 768px) and (max-width: 960px) {
-	.sidebar-collapsed .logs-toolbar:not(.query-logs-toolbar) { align-items: center; flex-direction: row; }
-	.sidebar-collapsed .logs-toolbar:not(.query-logs-toolbar) > div:first-child { align-items: center; flex-direction: row; }
-	.sidebar-collapsed .logs-toolbar:not(.query-logs-toolbar) .logs-toolbar-actions { display: flex; flex: none; }
-	.sidebar-collapsed .query-logs-toolbar { align-items: center; flex-direction: row; }
-	.sidebar-collapsed .query-logs-toolbar > div:first-child { align-items: center; flex-direction: row; }
-	.sidebar-collapsed .query-logs-toolbar .logs-toolbar-actions { display: flex; flex: none; }
+	.sidebar-collapsed .logs-toolbar, .sidebar-collapsed .logs-toolbar > div:first-child { align-items: center; flex-direction: row; }
+	.sidebar-collapsed .logs-toolbar .logs-toolbar-actions { display: flex; flex: none; }
 }
 
 /* Apps */
