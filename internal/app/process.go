@@ -521,6 +521,7 @@ func (process *process) openCluster() error {
 		Replicator:           process.stateReplicator,
 		Version:              version.Current().Release,
 		StartedAt:            process.startedAt,
+		Sealer:               process.secretVault,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize cluster identity: %w", err)
