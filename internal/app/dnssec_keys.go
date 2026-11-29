@@ -34,6 +34,10 @@ func (signer *dnssecSigner) signingKeys(ctx context.Context, zone zone.Zone) ([]
 	if err != nil {
 		return nil, err
 	}
+	if !signer.managesKeys() {
+		// A replica signs with the state as the primary left it.
+		return decodeZoneSigningKeys(state.Keys, zone.Name)
+	}
 	advanced, err := signer.advanceKeyState(&state, zone)
 	if err != nil {
 		return nil, err
@@ -53,6 +57,9 @@ func (signer *dnssecSigner) RequestRollover(ctx context.Context, zone zone.Zone,
 	if role != dnssecstate.RoleKSK && role != dnssecstate.RoleZSK {
 		return fmt.Errorf("unsupported DNSSEC key role %q", role)
 	}
+	if !signer.managesKeys() {
+		return errors.New("DNSSEC key rollovers run on the cluster primary")
+	}
 	state, _, err := signer.loadKeyState(ctx, zone)
 	if err != nil {
 		return err
@@ -71,6 +78,9 @@ func (signer *dnssecSigner) RequestRollover(ctx context.Context, zone zone.Zone,
 }
 
 func (signer *dnssecSigner) keyLifecycleDue(ctx context.Context, zone zone.Zone) (bool, error) {
+	if !signer.managesKeys() {
+		return false, nil
+	}
 	signer.mu.Lock()
 	defer signer.mu.Unlock()
 
@@ -157,6 +167,9 @@ func (signer *dnssecSigner) loadKeyState(ctx context.Context, zone zone.Zone) (d
 	if !errors.Is(err, auth.ErrNotFound) {
 		return dnssecstate.State{}, false, fmt.Errorf("load DNSSEC key state: %w", err)
 	}
+	if !signer.managesKeys() {
+		return dnssecstate.State{}, false, errNoReplicatedKeys
+	}
 
 	now := signer.now().UTC()
 	state := dnssecstate.State{Version: dnssecKeyStateVersion, Zone: zone.Name, Algorithm: zone.DNSSECAlgorithm}
@@ -192,6 +205,12 @@ func (signer *dnssecSigner) loadKeyState(ctx context.Context, zone zone.Zone) (d
 		state.Keys = append(state.Keys, key)
 	}
 	return state, true, nil
+}
+
+// hasKeyState reports whether this node holds key state for a zone.
+func (signer *dnssecSigner) hasKeyState(ctx context.Context, zone zone.Zone) bool {
+	_, err := signer.vault.Get(ctx, dnssecStateSecretName(zone.Name, zone.DNSSECAlgorithm))
+	return err == nil
 }
 
 func (signer *dnssecSigner) saveKeyState(ctx context.Context, zone zone.Zone, state dnssecstate.State) error {

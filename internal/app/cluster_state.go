@@ -85,6 +85,7 @@ type clusterStateReplicator struct {
 	pushKeys               pushKeyVault
 	pushSubscriptions      pushSubscriptionStore
 	insightData            insightDataStore
+	dnssecKeys             dnssecVault
 	baseDirectory          string
 	prepareConfiguration   func(context.Context, config.Config, string) error
 }
@@ -162,6 +163,12 @@ type clusterRuntimeConfiguration struct {
 	// predates it deletes its own too. It is not configuration, so it is left
 	// out of the comparison that decides whether configuration changed.
 	InsightDataDeletedAt *time.Time `toml:"insight_data_deleted_at,omitempty"`
+	// DNSSECKeys is the key state of every signed zone, banked in the
+	// receiving node's vault like the TSIG secrets. Replicas sign with it and
+	// never make keys of their own, so every node publishes the DNSKEY set
+	// the parent's DS names. A primary that predates it sends none, which
+	// leaves this node's own keys as they are.
+	DNSSECKeys []clusterDNSSECKeyState `toml:"dnssec_keys,omitempty"`
 }
 
 // insightDataStore deletes what Insights collected on this node, and says
@@ -306,6 +313,12 @@ func (replicator *clusterStateReplicator) Capture(ctx context.Context) ([]byte, 
 			runtimeConfiguration.InsightDataDeletedAt = &deletedAt
 		}
 	}
+	zones := replicator.zones.CurrentRef().Zones
+	dnssecKeys, err := replicator.captureDNSSECKeys(ctx, zones)
+	if err != nil {
+		return nil, err
+	}
+	runtimeConfiguration.DNSSECKeys = dnssecKeys
 	configurationContents, err := toml.Marshal(runtimeConfiguration)
 	if err != nil {
 		return nil, fmt.Errorf("encode replicated runtime configuration: %w", err)
@@ -322,7 +335,7 @@ func (replicator *clusterStateReplicator) Capture(ctx context.Context) ([]byte, 
 		Configuration: configurationContents,
 		// Capture runs every heartbeat and only reads the zones to serialize them,
 		// so take them by reference rather than deep-copying every zone and record.
-		Zones:         replicator.zones.CurrentRef().Zones,
+		Zones:         zones,
 		Authorization: authorization,
 	}
 	contents, err := json.Marshal(snapshot)
@@ -354,6 +367,9 @@ func (replicator *clusterStateReplicator) Apply(ctx context.Context, contents []
 		return err
 	}
 	if err := replicator.storeReplicatedAbuseCHKey(ctx, &runtimeConfiguration); err != nil {
+		return err
+	}
+	if err := replicator.storeReplicatedDNSSECKeys(ctx, &runtimeConfiguration); err != nil {
 		return err
 	}
 	retiredAlertSecrets, err := replicator.storeReplicatedAlerts(ctx, &runtimeConfiguration)
