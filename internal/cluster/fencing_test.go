@@ -129,7 +129,7 @@ func TestPrimaryProbeNeverPublishesTheSendersIdentity(t *testing.T) {
 	before = replica.Snapshot()
 	heartbeat.Primary.Term = before.Term
 	heartbeat.SentAt = time.Now()
-	configuration, err := replica.Synchronize(context.Background(), heartbeat, heartbeatSignature(replica.manifest.StatusKey, heartbeat))
+	configuration, err := replica.SynchronizeWithProof(context.Background(), heartbeat, signedProof(primary, replica.manifest.StatusKey, heartbeat))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestPrimaryProbeNeverPublishesTheSendersIdentity(t *testing.T) {
 	if after.Conflict == nil || after.Conflict.NodeID != primary.nodeID {
 		t.Fatalf("same-term probe did not raise a conflict: %#v", after)
 	}
-	if _, err := replica.Synchronize(context.Background(), heartbeat, heartbeatSignature(replica.manifest.StatusKey, heartbeat)); err == nil || !strings.Contains(err.Error(), "replayed") {
+	if _, err := replica.SynchronizeWithProof(context.Background(), heartbeat, signedProof(primary, replica.manifest.StatusKey, heartbeat)); err == nil || !strings.Contains(err.Error(), "replayed") {
 		t.Fatalf("replayed probe = %v", err)
 	}
 }
@@ -247,7 +247,7 @@ func joinFencingReplica(t *testing.T, primary *Service, name string) (*Service, 
 func probeFrom(t *testing.T, sender, target *Service, term uint64) {
 	t.Helper()
 	heartbeat := Heartbeat{NodeID: sender.nodeID, AppliedGeneration: sender.Snapshot().Generation, UpSince: time.Now(), SentAt: time.Now(), Primary: &PrimaryClaim{Term: term}}
-	if _, err := target.Synchronize(context.Background(), heartbeat, heartbeatSignature(target.manifest.StatusKey, heartbeat)); err != nil {
+	if _, err := target.SynchronizeWithProof(context.Background(), heartbeat, signedProof(sender, target.manifest.StatusKey, heartbeat)); err != nil {
 		t.Fatal(err)
 	}
 }

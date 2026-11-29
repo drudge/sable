@@ -116,6 +116,7 @@ func (service *Service) refreshPrimaryStateLeader(ctx context.Context) error {
 		service.manifest.Nodes[memberIndex].AdvertiseURL != service.advertiseURL ||
 		service.manifest.Nodes[memberIndex].TrustAnchor != string(service.localTrustAnchorPEM) ||
 		service.manifest.Nodes[memberIndex].Version != service.version ||
+		service.manifest.Nodes[memberIndex].SigningKey != service.signingPublic ||
 		!slices.Equal(service.manifest.Nodes[memberIndex].Addresses, localAddresses))
 	// The primary must always carry the primary role in its own entry. Nothing
 	// else restores it, so heal a role that was flipped out from under us (for
@@ -127,7 +128,7 @@ func (service *Service) refreshPrimaryStateLeader(ctx context.Context) error {
 		return nil
 	}
 	if stateChanged {
-		if err := writeStateSnapshot(service.directory, digest, contents); err != nil {
+		if err := writeStateSnapshot(service.directory, digest, contents, service.sealer); err != nil {
 			return err
 		}
 	}
@@ -143,6 +144,7 @@ func (service *Service) refreshPrimaryStateLeader(ctx context.Context) error {
 		candidate.Nodes[memberIndex].TrustAnchor = string(service.localTrustAnchorPEM)
 		candidate.Nodes[memberIndex].Version = service.version
 		candidate.Nodes[memberIndex].Addresses = localAddresses
+		candidate.Nodes[memberIndex].SigningKey = service.signingPublic
 	}
 	if roleChanged {
 		candidate.Nodes[memberIndex].Role = RolePrimary
@@ -176,7 +178,7 @@ func (service *Service) applyState(ctx context.Context, digest string, contents 
 	if service.replicator == nil {
 		return errors.New("cluster state replication is not configured")
 	}
-	if err := writeStateSnapshot(service.directory, digest, contents); err != nil {
+	if err := writeStateSnapshot(service.directory, digest, contents, service.sealer); err != nil {
 		return err
 	}
 	if err := service.replicator.Apply(ctx, contents); err != nil {
@@ -202,7 +204,12 @@ func stateSnapshotPath(directory, digest string) string {
 	return filepath.Join(directory, stateSnapshotPrefix+digest+stateSnapshotSuffix)
 }
 
-func writeStateSnapshot(directory, digest string, contents []byte) error {
+// writeStateSnapshot keeps the snapshot this node serves to members and
+// enrollments. The snapshot carries every replicated secret (TSIG, UniFi,
+// DDNS, OIDC, abuse.ch, alert and push keys), so it is sealed with the
+// node's vault key; the digest and file name still come from the plaintext,
+// which is what the wire protocol compares.
+func writeStateSnapshot(directory, digest string, contents []byte, sealer Sealer) error {
 	if !validStateDigest(digest) || stateDigest(contents) != digest {
 		return errors.New("refuse to persist cluster state with an invalid digest")
 	}
@@ -211,53 +218,49 @@ func writeStateSnapshot(directory, digest string, contents []byte) error {
 	}
 	path := stateSnapshotPath(directory, digest)
 	if existing, err := os.ReadFile(path); err == nil {
-		if stateDigest(existing) != digest {
+		plaintext, legacy, openErr := openFile(sealer, stateSnapshotLabel(digest), existing)
+		if openErr != nil || stateDigest(plaintext) != digest {
 			return errors.New("stored cluster state snapshot is corrupt")
 		}
-		return nil
+		if !legacy {
+			return nil
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read cluster state snapshot: %w", err)
 	}
-	temporary, err := os.CreateTemp(directory, ".state-*.snapshot")
+	sealed, err := sealFile(sealer, stateSnapshotLabel(digest), contents)
 	if err != nil {
-		return fmt.Errorf("create temporary cluster state snapshot: %w", err)
+		return fmt.Errorf("seal cluster state snapshot: %w", err)
 	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err != nil {
-		temporary.Close()
-		return fmt.Errorf("secure temporary cluster state snapshot: %w", err)
-	}
-	if _, err := temporary.Write(contents); err != nil {
-		temporary.Close()
-		return fmt.Errorf("write temporary cluster state snapshot: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return fmt.Errorf("sync temporary cluster state snapshot: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close temporary cluster state snapshot: %w", err)
-	}
-	if err := os.Rename(temporaryPath, path); err != nil {
-		return fmt.Errorf("commit cluster state snapshot: %w", err)
-	}
-	return syncDirectory(directory)
+	return writeFileAtomic(path, sealed)
 }
 
-func readStateSnapshot(directory, digest string) ([]byte, error) {
+func stateSnapshotLabel(digest string) string { return stateSnapshotPrefix + digest }
+
+func readStateSnapshot(directory, digest string, sealer Sealer) ([]byte, error) {
 	if digest == "" {
 		return nil, nil
 	}
 	if !validStateDigest(digest) {
 		return nil, errors.New("cluster manifest contains an invalid state digest")
 	}
-	contents, err := os.ReadFile(stateSnapshotPath(directory, digest))
+	stored, err := os.ReadFile(stateSnapshotPath(directory, digest))
 	if err != nil {
 		return nil, fmt.Errorf("read cluster state snapshot: %w", err)
 	}
+	contents, legacy, err := openFile(sealer, stateSnapshotLabel(digest), stored)
+	if err != nil {
+		return nil, fmt.Errorf("open cluster state snapshot: %w", err)
+	}
 	if stateDigest(contents) != digest {
 		return nil, errors.New("cluster state snapshot does not match its manifest digest")
+	}
+	if legacy {
+		// Written before snapshots were sealed: seal it now so the secrets
+		// stop sitting in the clear.
+		if err := writeStateSnapshot(directory, digest, contents, sealer); err != nil {
+			return nil, err
+		}
 	}
 	return contents, nil
 }

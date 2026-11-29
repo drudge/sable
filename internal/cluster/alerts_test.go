@@ -361,7 +361,6 @@ func TestReportedAlertsCrossTheSignedHeartbeat(t *testing.T) {
 				NodeID: replica.nodeID, AppliedGeneration: primary.manifest.Generation, StateDigest: primary.manifest.StateDigest,
 				UpSince: time.Now(), SentAt: time.Now(), Alerts: test.list,
 			}
-			signature := heartbeatSignature(primary.manifest.StatusKey, heartbeat)
 			contents, err := json.Marshal(heartbeat)
 			if err != nil {
 				t.Fatal(err)
@@ -372,7 +371,7 @@ func TestReportedAlertsCrossTheSignedHeartbeat(t *testing.T) {
 			if err := decoder.Decode(&received); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := primary.Synchronize(context.Background(), received, signature); err != nil {
+			if _, err := primary.SynchronizeWithProof(context.Background(), received, signedProof(replica, primary.manifest.StatusKey, heartbeat)); err != nil {
 				t.Fatal(err)
 			}
 			want := reportedIDs(t, test.list)
