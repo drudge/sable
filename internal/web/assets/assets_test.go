@@ -743,3 +743,22 @@ func TestAlreadyCompressedAssetsAreServedAsIs(t *testing.T) {
 		}
 	}
 }
+
+// Folded, the iPhone Duo draws its status rail over the top right of a Home
+// Screen app without reporting an inset, so the controls up there step left.
+func TestFoldedDuoControlsClearTheStatusRail(t *testing.T) {
+	t.Parallel()
+
+	stylesheet := manifest["app.css"].content
+	for _, expected := range []string{
+		":root { --status-rail: 0px; }",
+		"@media (display-mode: standalone) and (min-width: 460px) and (max-width: 472px) and (min-height: 660px) and (max-height: 690px) {\n  :root { --status-rail: 84px; }",
+		".dialog-close { position: absolute; top: 1rem; right: calc(1rem + var(--status-rail));",
+		".mobile-header .mobile-command-palette-trigger { right: calc(1rem + var(--status-rail)); left: auto; }",
+		"gap: var(--space-4); padding-right: var(--status-rail); }",
+	} {
+		if !strings.Contains(stylesheet, expected) {
+			t.Errorf("a control stays under the folded Duo's status rail: missing %q", expected)
+		}
+	}
+}
