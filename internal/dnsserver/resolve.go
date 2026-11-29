@@ -497,18 +497,28 @@ func (handler *Handler) resolveWithStaleWait(request *dns.Msg, name string, runt
 	defer timer.Stop()
 	select {
 	case resolved := <-result:
-		if resolved.response == nil || resolved.transientFailure {
-			return handler.staleOrFailure(request, runtime, !resolved.stillRunning)
-		}
-		return resolved
+		return handler.settleStaleWait(request, runtime, resolved)
 	case <-timer.C:
 		if response, found := runtime.cache.GetStale(request); found {
 			handler.cacheHits.Add(1)
 			prepareResponseForClient(response, request)
 			return staleResolution(response)
 		}
-		return <-result
+		// Nothing stale to serve, so wait for the network after all. Its
+		// answer gets the same nil and transient-failure handling as an
+		// answer that came back in time; a nil response here used to reach
+		// the writer.
+		return handler.settleStaleWait(request, runtime, <-result)
 	}
+}
+
+// settleStaleWait turns the network's answer into the client's: the answer
+// itself, or a stale copy or failure when it has none.
+func (handler *Handler) settleStaleWait(request *dns.Msg, runtime *Runtime, resolved resolution) resolution {
+	if resolved.response == nil || resolved.transientFailure {
+		return handler.staleOrFailure(request, runtime, !resolved.stillRunning)
+	}
+	return resolved
 }
 
 // resolveLiveUpstream resolves a cache miss, waiting up to wait for the
@@ -743,12 +753,26 @@ func (handler *Handler) Lookup(name string, recordType uint16) (LookupResult, er
 	return LookupResult{Response: result.response, Source: result.source, Decision: result.decision}, nil
 }
 
+// maximumDNSUDPSize caps what a client's EDNS buffer size can ask for. Answers
+// past it go out truncated so the client retries over TCP rather than relying
+// on fragmented UDP (the DNS Flag Day 2020 guidance is 1232; 4096 is the
+// common resolver ceiling).
+const maximumDNSUDPSize = 4096
+
+// streamResponseWriter marks a writer whose transport frames whole messages,
+// such as DoQ. Its LocalAddr is a UDP address, but nothing it writes is ever
+// truncated.
+type streamResponseWriter interface {
+	carriesWholeMessages()
+}
+
 func (handler *Handler) writeResponse(writer dns.ResponseWriter, request, response *dns.Msg) {
 	localAddress := writer.LocalAddr()
-	if localAddress != nil && strings.HasPrefix(localAddress.Network(), "udp") {
+	_, stream := writer.(streamResponseWriter)
+	if !stream && localAddress != nil && strings.HasPrefix(localAddress.Network(), "udp") {
 		maximumSize := minimumDNSUDPSize
 		if option := request.IsEdns0(); option != nil {
-			maximumSize = int(option.UDPSize())
+			maximumSize = min(int(option.UDPSize()), maximumDNSUDPSize)
 		}
 		response.Truncate(maximumSize)
 	}
