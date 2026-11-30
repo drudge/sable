@@ -330,3 +330,28 @@ func TestUnreadableSealedFilesDoNotStopStartup(t *testing.T) {
 		t.Fatalf("rewritten snapshot = %q, %v", read, err)
 	}
 }
+
+// Gemini's third review: a replica that could not open its snapshot at
+// startup still sent the manifest's digest, so the primary never sent the
+// state again until it changed. It now sends none and takes the state back.
+func TestReplicaFetchesAnUnreadableSnapshotAgain(t *testing.T) {
+	_, _, replica, _ := fencingCluster(t)
+	digest := replica.manifest.StateDigest
+	if digest == "" {
+		t.Fatal("setup: the cluster has no state")
+	}
+	path := stateSnapshotPath(replica.directory, digest)
+	if err := os.WriteFile(path, []byte("sealed under another key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replica.snapshotUnreadable = true
+	if err := replica.syncFromPrimary(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStateSnapshot(replica.directory, digest, replica.sealer); err != nil {
+		t.Fatalf("the snapshot is still unreadable: %v", err)
+	}
+	if replica.snapshotUnreadable {
+		t.Fatal("the replica still counts its snapshot unreadable")
+	}
+}

@@ -244,7 +244,9 @@ func TestDNSSECRefresherSkipsReplicas(t *testing.T) {
 }
 
 // A replica warns when the primary's signatures near expiry without fresh
-// ones arriving, and says so again once they lapse.
+// ones arriving, and says so again once they lapse. The lapse has an ID of
+// its own: destinations get each alert ID once, so under the warning's ID
+// the escalation never went out (Gemini's third review).
 func TestReplicaWarnsBeforeThePrimarysSignaturesExpire(t *testing.T) {
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
 	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
@@ -270,7 +272,7 @@ func TestReplicaWarnsBeforeThePrimarysSignaturesExpire(t *testing.T) {
 		t.Fatalf("near expiry = %+v", found)
 	}
 	expired, _ := source.Alerts(context.Background(), expires.Add(time.Hour))
-	if len(expired) != 1 || expired[0].ID != found[0].ID || expired[0].Headline != zone.Name+" signatures expired" {
+	if len(expired) != 1 || expired[0].ID == found[0].ID || expired[0].Headline != zone.Name+" signatures expired" {
 		t.Fatalf("after expiry = %+v", expired)
 	}
 }
