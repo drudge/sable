@@ -94,6 +94,10 @@ type zoneRefresher struct {
 	// restarts. Without it the expire timer starts again with the process.
 	marks     zoneRefreshMarks
 	refreshed map[string]store.ZoneRefresh
+	// leading reports whether this node transfers secondary zones. Only the
+	// cluster primary does: replicas get the zones it fetched in the cluster
+	// snapshot, and fetching them too would race its copy. Nil means always.
+	leading func() bool
 }
 
 func newZoneRefresher(configuration zoneRefreshConfiguration, dnsService zoneRefreshDNS, logger *slog.Logger) *zoneRefresher {
@@ -145,6 +149,16 @@ func (refresher *zoneRefresher) handleNotification(ctx context.Context, notifica
 }
 
 func (refresher *zoneRefresher) step(ctx context.Context, now time.Time) {
+	if refresher.leading != nil && !refresher.leading() {
+		// A replica serves what the primary transferred, so it neither
+		// refreshes nor expires anything itself. Once promoted, it starts
+		// tracking each zone on its next step.
+		for name := range refresher.states {
+			refresher.dns.SetZoneExpired(name, false)
+			refresher.untrack(name)
+		}
+		return
+	}
 	snapshot := refresher.configuration.Current()
 	managed := make(map[string]struct{})
 	for _, current := range snapshot.Zones {

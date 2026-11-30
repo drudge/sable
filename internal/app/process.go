@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -89,7 +90,12 @@ type process struct {
 	dynamicUpdater     *dynamicZoneUpdater
 	zoneRefresher      *zoneRefresher
 
-	clusterService   *cluster.Service
+	clusterService *cluster.Service
+	// openedCluster is clusterService once openCluster has set it, for the
+	// zone workers and the DNSSEC signer, which start first. Until then
+	// storedReplica says whether this node was a replica when it stopped.
+	openedCluster    atomic.Pointer[cluster.Service]
+	storedReplica    bool
 	stateReplicator  *clusterStateReplicator
 	scheduledBackups *scheduledBackupService
 	unifiSync        *unifiSyncer
@@ -121,9 +127,15 @@ func (process *process) runWorker(run func(context.Context)) {
 }
 
 // leading reports whether this node runs the cluster-wide jobs: it is not
-// clustered, or it is the primary.
+// clustered, or it is the primary. Before the cluster service is open it goes
+// by the role this node had when it last ran, so a replica that loads its
+// zones at startup does not act as the primary for that moment.
 func (process *process) leading() bool {
-	state := process.clusterService.Snapshot()
+	service := process.openedCluster.Load()
+	if service == nil {
+		return !process.storedReplica
+	}
+	state := service.Snapshot()
 	return !state.Initialized || state.LocalRole != cluster.RoleReplica
 }
 
@@ -215,7 +227,10 @@ func (process *process) openSecurity(ctx context.Context) error {
 // startDNS loads the zones and builds the DNS handler from them.
 func (process *process) startDNS(ctx context.Context) error {
 	process.tsigSecrets = tsig.NewStore(process.secretVault)
+	process.storedReplica = cluster.StoredReplica(process.initial.ClusterDataPath(process.configurationDirectory))
 	process.dnssec = newDNSSECSigner(process.secretVault)
+	process.dnssec.leading = process.leading
+	process.dnssec.logger = process.logger
 	zoneManager, err := zone.NewManager(ctx, process.database, process.prepareZones, process.validateZones, process.activateZones)
 	if err != nil {
 		return err
@@ -489,6 +504,7 @@ func (process *process) applyRecorderSettings(reloadContext context.Context, act
 // tracking under the zone refresh context.
 func (process *process) startZoneWorkers() {
 	process.zoneRefresher = newZoneRefresher(process.zoneManager, process.handler, process.logger)
+	process.zoneRefresher.leading = process.leading
 	process.zoneRefresher.marks = process.database
 	process.runWorker(func(context.Context) { process.zoneRefresher.Run(process.zoneRefreshContext) })
 	process.runWorker(func(context.Context) {
@@ -508,6 +524,7 @@ func (process *process) openCluster() error {
 	process.stateReplicator.setDNSProviderCredentials(process.dnsProviderCredentials)
 	process.stateReplicator.setAbuseCHKey(process.abuseCHKey)
 	process.stateReplicator.setInsightData(process.database)
+	process.stateReplicator.setDNSSECKeys(process.secretVault)
 	initial := process.initial
 	clusterCertificateFile, _ := initial.EncryptedDNSCertificatePaths(process.configurationDirectory)
 	clusterService, err := cluster.Open(cluster.Options{
@@ -528,6 +545,7 @@ func (process *process) openCluster() error {
 		return fmt.Errorf("initialize cluster identity: %w", err)
 	}
 	process.clusterService = clusterService
+	process.openedCluster.Store(clusterService)
 	process.handler.SetZoneUpdater(func(updateContext context.Context, request dnsserver.ZoneUpdateRequest) dnsserver.ZoneUpdateResult {
 		state := clusterService.Snapshot()
 		if state.Initialized && state.LocalRole == cluster.RoleReplica {

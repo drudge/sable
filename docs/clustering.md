@@ -121,7 +121,7 @@ the replica before its durable manifest advances.
 
 Replicated state includes:
 
-- authoritative zones, records, DNSSEC policy, and encrypted signing keys;
+- authoritative zones, records, DNSSEC policy, and each signed zone's key state;
 - resolver, cache, TSIG, blocking, and query-log runtime settings;
 - devices (`[[clients]]`): their names, types, and blocking rule sets;
 - Dynamic DNS settings and external provider credentials;
@@ -239,6 +239,26 @@ a device that only uses one node from a device that
 [doesn't use Sable](guides/insights.md#devices-that-dont-use-sable) at all. The
 lead holds that finding back until every replica has reported, so a replica on
 an older release, which never reports, keeps it from appearing.
+
+## DNSSEC and secondary zones in a cluster
+
+The primary owns every signed zone's keys. It creates them, rolls them over,
+and replicates their state to each replica, so every node publishes the same
+DNSKEY set and matches the DS record at the parent. Replicas serve the
+primary's signatures as they arrive, and re-sign with the same keys only when
+those signatures near expiry and the primary hasn't refreshed them, which
+happens when the primary is down. Start a key rollover or confirm a DS record
+on the primary. A replica refuses both.
+
+A replica never creates keys of its own. Until the primary's keys arrive, it
+serves the records the primary signed as they are, or the zone unsigned if
+there are none. A replica already signing with keys of its own from an earlier
+release switches to the primary's keys once the primary runs this release.
+Until then, the replica keeps its own keys.
+
+Only the primary transfers secondary zones and tracks their SOA refresh and
+expire timers. Replicas serve the copy that arrives in the snapshot, and a
+promoted replica starts transferring on its own.
 
 ## Planned primary handoff
 

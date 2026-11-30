@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -33,7 +34,24 @@ type dnssecVault interface {
 type dnssecSigner struct {
 	vault dnssecVault
 	now   func() time.Time
-	mu    sync.Mutex
+	// leading reports whether this node may create keys and move them
+	// through their lifecycle. In a cluster only the primary may: replicas
+	// sign with the key state it replicates, so every node publishes the
+	// same DNSKEY set and matches the parent's DS. Nil means always.
+	leading func() bool
+	logger  *slog.Logger
+	mu      sync.Mutex
+	// waiting names the zones already logged as having no replicated keys.
+	waiting map[string]bool
+}
+
+// errNoReplicatedKeys means a replica has no key state for a zone yet, so it
+// has nothing to sign with and must not make keys of its own.
+var errNoReplicatedKeys = errors.New("DNSSEC keys have not arrived from the cluster primary")
+
+// managesKeys reports whether this node may create and advance keys.
+func (signer *dnssecSigner) managesKeys() bool {
+	return signer.leading == nil || signer.leading()
 }
 
 type dnssecKeyMaterial struct {
@@ -85,6 +103,13 @@ func (signer *dnssecSigner) signZone(ctx context.Context, zone *zonemodel.Zone, 
 		return err
 	}
 	keys, err := signer.signingKeys(ctx, *zone)
+	if errors.Is(err, errNoReplicatedKeys) {
+		// The records the primary signed are served as they came, and a zone
+		// without any is served unsigned until the keys arrive. Either beats
+		// signing with keys the parent's DS does not name.
+		signer.noteWaiting(zone.Name)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -111,6 +136,20 @@ func (signer *dnssecSigner) signZone(ctx context.Context, zone *zonemodel.Zone, 
 	}
 	zone.Records = append(base, generated...)
 	return nil
+}
+
+// noteWaiting logs, once per zone, that a replica is waiting for keys.
+func (signer *dnssecSigner) noteWaiting(zone string) {
+	signer.mu.Lock()
+	defer signer.mu.Unlock()
+	if signer.waiting[zone] || signer.logger == nil {
+		return
+	}
+	if signer.waiting == nil {
+		signer.waiting = make(map[string]bool)
+	}
+	signer.waiting[zone] = true
+	signer.logger.Warn("serving DNSSEC zone as the primary signed it until its keys replicate", "zone", zone)
 }
 
 func validateDNSSECAlgorithmTransition(zone zonemodel.Zone) error {
@@ -695,6 +734,10 @@ func (signer *dnssecSigner) ZonesNeedingRefresh(ctx context.Context, configured 
 			continue
 		}
 		key, _, expiration := zoneDNSSECDetails(zone)
+		if !signer.managesKeys() && !signer.hasKeyState(ctx, zone) {
+			// Nothing to re-sign with until the primary's keys arrive.
+			continue
+		}
 		lifecycleDue, err := signer.keyLifecycleDue(ctx, zone)
 		if err != nil {
 			return nil, fmt.Errorf("inspect DNSSEC key lifecycle for zone %q: %w", zone.Name, err)
