@@ -63,7 +63,9 @@ func (fake *fakeSSOAdmin) Probe(_ context.Context, _ config.OIDC, _ string) (SSO
 	return fake.probe, nil
 }
 
-func (fake *fakeSSOAdmin) StrandedLinks(context.Context, string) (int, error) { return fake.stranded, nil }
+func (fake *fakeSSOAdmin) StrandedLinks(context.Context, string) (int, error) {
+	return fake.stranded, nil
+}
 
 func (fake *fakeSSOAdmin) MoveLinks(_ context.Context, issuer string) (int, error) {
 	fake.movedTo = append(fake.movedTo, issuer)
