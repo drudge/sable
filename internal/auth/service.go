@@ -135,10 +135,10 @@ type Store interface {
 	// Single sign-on storage. An identity is looked up by its provider subject
 	// on every repeat sign-in; the rest is only reached the first time someone
 	// arrives from a provider.
-	UserByIdentity(context.Context, string, string) (User, error)
+	UserByIdentity(context.Context, string, string, string) (User, error)
 	UserByEmail(context.Context, string) (User, error)
 	LinkIdentity(context.Context, string, string, string, int64, time.Time) error
-	TouchIdentity(context.Context, string, string, time.Time) error
+	TouchIdentity(context.Context, string, string, string, time.Time) error
 	CreateFederatedUser(context.Context, string, string, string, []string, string, string, string, time.Time) (ManagedUser, error)
 	ReconcileManagedRoles(context.Context, int64, []string, []string, time.Time) ([]string, error)
 	UpdateFederatedProfile(context.Context, int64, string, string, time.Time) error

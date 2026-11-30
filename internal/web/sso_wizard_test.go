@@ -31,6 +31,10 @@ type fakeSSOAdmin struct {
 	secrets   []string
 	// enabledCalls records each SetEnabled.
 	enabledCalls []bool
+	// stranded is how many links StrandedLinks reports, and movedTo records
+	// each MoveLinks.
+	stranded int
+	movedTo  []string
 }
 
 func (fake *fakeSSOAdmin) Status(context.Context) SSOStatusView { return fake.status }
@@ -57,6 +61,13 @@ func (fake *fakeSSOAdmin) Probe(_ context.Context, _ config.OIDC, _ string) (SSO
 		return SSOProbeResult{}, fake.probeErr
 	}
 	return fake.probe, nil
+}
+
+func (fake *fakeSSOAdmin) StrandedLinks(context.Context, string) (int, error) { return fake.stranded, nil }
+
+func (fake *fakeSSOAdmin) MoveLinks(_ context.Context, issuer string) (int, error) {
+	fake.movedTo = append(fake.movedTo, issuer)
+	return fake.stranded, nil
 }
 
 func (fake *fakeSSOAdmin) PutSecret(_ context.Context, secret string) error {
@@ -454,5 +465,47 @@ func TestWizardBackRefusesAStepAheadOrUnknown(t *testing.T) {
 	}
 	if admin.saveCalls != 0 {
 		t.Fatal("a refused target reached the provider")
+	}
+}
+
+// A link only answers to its own issuer, so a new issuer strands every account
+// linked under the old one. The review step says so and offers to move them;
+// the links move only when that box is still ticked at finish.
+func TestWizardOffersToKeepLinksUnderANewIssuer(t *testing.T) {
+	admin := &fakeSSOAdmin{stranded: 3}
+	server := newWizardServer(t, admin)
+
+	form := providerAnswers()
+	form.Set("wizard_step", pages.SSOStepRoles)
+	form.Set("claims_present", "true")
+	form.Set("roles_present", "true")
+	form.Set("default_roles", "Auditor")
+	body := postWizard(t, server, form).Body.String()
+	if !strings.Contains(body, "3 accounts are linked to a different issuer") || !strings.Contains(body, `name="sso_keep_links"`) {
+		t.Fatal("the review step did not offer to keep the stranded links")
+	}
+
+	form.Set("wizard_step", pages.SSOStepReview)
+	form.Set("sso_keep_links", "true")
+	if body := postWizard(t, server, form).Body.String(); !strings.Contains(body, "3 accounts kept their sign-ins") {
+		t.Fatal("finishing with the box ticked did not report the move")
+	}
+	if len(admin.movedTo) != 1 || admin.movedTo[0] != "https://id.example.com" {
+		t.Fatalf("moved to = %v, want the new issuer once", admin.movedTo)
+	}
+
+	form.Del("sso_keep_links")
+	if body := postWizard(t, server, form).Body.String(); !strings.Contains(body, "can no longer sign in with it") {
+		t.Fatal("finishing with the box cleared did not warn about the stranded accounts")
+	}
+	if len(admin.movedTo) != 1 {
+		t.Fatalf("moved to = %v; the links moved without the operator asking", admin.movedTo)
+	}
+
+	// Nothing stranded, nothing asked.
+	admin.stranded = 0
+	form.Set("wizard_step", pages.SSOStepRoles)
+	if body := postWizard(t, server, form).Body.String(); strings.Contains(body, "sso_keep_links") {
+		t.Fatal("the review step offered to move links when none are stranded")
 	}
 }
