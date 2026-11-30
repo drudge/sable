@@ -135,10 +135,11 @@ func (store *Store) TouchIdentity(ctx context.Context, provider, issuer, subject
 
 // IdentitiesUnderOtherIssuers counts the links a provider made under issuers other
 // than the given one, which is what the console warns about before the issuer
-// changes: those accounts stop signing in unless their links move with it.
+// changes: those accounts stop signing in unless their links move with it. A
+// link with no recorded issuer counts too, since nothing says it was this one.
 func (store *Store) IdentitiesUnderOtherIssuers(ctx context.Context, provider, issuer string) (int, error) {
 	rows, err := store.database.QueryContext(ctx,
-		"SELECT issuer FROM sable_user_identities WHERE provider = "+store.placeholder(1)+" AND issuer <> ''", provider)
+		"SELECT issuer FROM sable_user_identities WHERE provider = "+store.placeholder(1), provider)
 	if err != nil {
 		return 0, fmt.Errorf("count identity links: %w", err)
 	}
@@ -157,6 +158,25 @@ func (store *Store) IdentitiesUnderOtherIssuers(ctx context.Context, provider, i
 		return 0, fmt.Errorf("count identity links: %w", err)
 	}
 	return count, nil
+}
+
+// BindUnboundIdentities records issuer on every link of a provider that has
+// none yet, links made before Sable kept one. TouchIdentity would otherwise
+// hold such a link to whichever issuer signs it in first, which after a
+// provider change is a different provider. It reports how many it bound.
+func (store *Store) BindUnboundIdentities(ctx context.Context, provider, issuer string) (int, error) {
+	result, err := store.database.ExecContext(ctx,
+		"UPDATE sable_user_identities SET issuer = "+store.placeholder(1)+
+			" WHERE provider = "+store.placeholder(2)+" AND issuer = ''",
+		issuer, provider)
+	if err != nil {
+		return 0, fmt.Errorf("bind identity links: %w", err)
+	}
+	bound, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("bind identity links: %w", err)
+	}
+	return int(bound), nil
 }
 
 // MoveIdentitiesToIssuer re-homes every link a provider holds onto a new

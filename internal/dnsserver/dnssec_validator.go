@@ -268,7 +268,9 @@ func (validator *dnssecValidator) validate(
 	// the whole answer insecure. The signed part still has to be what its zone
 	// really holds: a wildcard CNAME replayed over a name that exists, pointing
 	// into an unsigned zone, would otherwise pass as merely insecure.
-	if err := validateWildcardExpansions(response, signers); err != nil {
+	if err := validateWildcardExpansions(response, signers); errors.Is(err, errOptOutDenial) {
+		return validationInsecure, nil
+	} else if err != nil {
 		return validationBogus, err
 	}
 	if chainInsecure {
@@ -288,6 +290,9 @@ func (validator *dnssecValidator) validate(
 		}
 	}
 	if err := validateResponseProof(response, question, signers); err != nil {
+		if errors.Is(err, errOptOutDenial) {
+			return validationInsecure, nil
+		}
 		return validationBogus, err
 	}
 	return validationSecure, nil
@@ -782,10 +787,16 @@ func (validator *dnssecValidator) cacheExpiration(response *dns.Msg) time.Time {
 			}
 		}
 	}
+	ttl = min(ttl, 3600)
+	// A zone's state is only as good as the signatures behind it, the same
+	// clamp the response cache applies.
+	if remaining, signed := signatureLifetime(response, validator.now()); signed {
+		ttl = min(ttl, remaining)
+	}
 	if ttl == 0 {
 		ttl = 1
 	}
-	return validator.now().Add(time.Duration(min(ttl, uint32(3600))) * time.Second)
+	return validator.now().Add(time.Duration(ttl) * time.Second)
 }
 
 func findRRSet(records []dns.RR, owner string, recordType uint16) ([]dns.RR, []*dns.RRSIG) {
@@ -1005,6 +1016,12 @@ func denialRecordSigner(record dns.RR, signers map[validationRRSetKey]string) (s
 	return signers[validationRRSetKey{owner: normalizeFQDN(header.Name), recordType: header.Rrtype, class: header.Class}], true
 }
 
+// errOptOutDenial is a proof that holds only through an opt-out NSEC3
+// covering the next closer name. Opt-out leaves unsigned delegations out of
+// the chain, so the name may well exist as one: RFC 5155 section 9.2 has the
+// answer treated as insecure, not secure, the way Unbound does.
+var errOptOutDenial = errors.New("NSEC3 opt-out covers the next closer name")
+
 // validateResponseProof checks the NSEC or NSEC3 proof a secure answer owes.
 // signers names the zone whose key verified each RRset.
 func validateResponseProof(response *dns.Msg, question dns.Question, signers map[validationRRSetKey]string) error {
@@ -1014,13 +1031,19 @@ func validateResponseProof(response *dns.Msg, question dns.Question, signers map
 	}
 	proofs := denialProofs(response.Ns, signers, terminalName, question.Qtype)
 	if response.Rcode == dns.RcodeNameError {
-		if !provesNameError(proofs, terminalName) {
+		if !provesNameError(proofs, terminalName, false) {
+			if provesNameError(proofs, terminalName, true) {
+				return errOptOutDenial
+			}
 			return fmt.Errorf("NSEC/NSEC3 records do not prove NXDOMAIN for %s", terminalName)
 		}
 		return nil
 	}
 	if !hasPositiveAnswer(response.Answer, terminalName, question.Qtype) {
-		if !provesNoData(proofs, terminalName, question.Qtype) {
+		if !provesNoData(proofs, terminalName, question.Qtype, false) {
+			if provesNoData(proofs, terminalName, question.Qtype, true) {
+				return errOptOutDenial
+			}
 			return fmt.Errorf("NSEC/NSEC3 records do not prove NODATA for %s %s", terminalName, dns.TypeToString[question.Qtype])
 		}
 		return nil
@@ -1040,9 +1063,17 @@ func validateWildcardExpansions(response *dns.Msg, signers map[validationRRSetKe
 			continue
 		}
 		owner := normalizeFQDN(signature.Hdr.Name)
+		if _, verified := signers[validationRRSetKey{owner: owner, recordType: signature.TypeCovered, class: signature.Hdr.Class}]; !verified {
+			// An RRSIG on an RRset no chain verified, such as one an
+			// unsigned zone carries anyway, says nothing about wildcards.
+			continue
+		}
 		closest := suffixDNSLabels(owner, int(signature.Labels))
 		proofs := zoneDenialProofs(response.Ns, signers, normalizeFQDN(signature.SignerName))
-		if !provesWildcardExpansion(proofs, owner, closest) {
+		if !provesWildcardExpansion(proofs, owner, closest, false) {
+			if provesWildcardExpansion(proofs, owner, closest, true) {
+				return errOptOutDenial
+			}
 			return fmt.Errorf("NSEC/NSEC3 records do not prove wildcard expansion for %s", signature.Hdr.Name)
 		}
 	}
@@ -1134,7 +1165,7 @@ func dnameSynthesizes(delegation *dns.DNAME, alias *dns.CNAME) bool {
 	return normalizeFQDN(alias.Target) == normalizeFQDN(expected)
 }
 
-func provesNoData(records []dns.RR, name string, recordType uint16) bool {
+func provesNoData(records []dns.RR, name string, recordType uint16, optOut bool) bool {
 	name = normalizeFQDN(name)
 	for _, record := range records {
 		switch typed := record.(type) {
@@ -1154,7 +1185,7 @@ func provesNoData(records []dns.RR, name string, recordType uint16) bool {
 			}
 		}
 	}
-	return provesWildcardNoData(records, name, recordType)
+	return provesWildcardNoData(records, name, recordType, optOut)
 }
 
 // speaksForTypesAt reports whether a denial record whose owner is the name
@@ -1190,7 +1221,7 @@ func lacksType(bitmap []uint16, recordType uint16) bool {
 // denied and the wildcard at the closest encloser is shown without the type
 // (RFC 4035 section 3.1.3.4 for NSEC, RFC 5155 section 7.2.5 for NSEC3).
 // WordPress VIP's go-vip.net answers HTTPS queries this way.
-func provesWildcardNoData(records []dns.RR, name string, recordType uint16) bool {
+func provesWildcardNoData(records []dns.RR, name string, recordType uint16, optOut bool) bool {
 	for closest := parentFQDN(name); ; closest = parentFQDN(closest) {
 		wildcard := normalizeFQDN("*." + closest)
 		if closest == "." {
@@ -1204,7 +1235,7 @@ func provesWildcardNoData(records []dns.RR, name string, recordType uint16) bool
 					return true
 				}
 			case *dns.NSEC3:
-				if typed.Match(wildcard) && lacksType(typed.TypeBitMap, recordType) && hasEncloserNSEC3(records, closest) && coversNSEC3Name(records, next) {
+				if typed.Match(wildcard) && lacksType(typed.TypeBitMap, recordType) && hasEncloserNSEC3(records, closest) && coversNSEC3Name(records, next, optOut) {
 					return true
 				}
 			}
@@ -1215,16 +1246,16 @@ func provesWildcardNoData(records []dns.RR, name string, recordType uint16) bool
 	}
 }
 
-func provesNameError(records []dns.RR, name string) bool {
+func provesNameError(records []dns.RR, name string, optOut bool) bool {
 	name = normalizeFQDN(name)
 	if provesNSECNameError(records, name) {
 		return true
 	}
 	for closest := name; ; closest = parentFQDN(closest) {
-		if hasExactNSEC(records, closest) && !exactNSECDelegatesAbove(records, closest, name) && provesClosestEncloser(records, name, closest) && coversDenialName(records, "*."+closest) {
+		if hasExactNSEC(records, closest) && !exactNSECDelegatesAbove(records, closest, name) && provesClosestEncloser(records, name, closest, optOut) && coversDenialName(records, "*."+closest, true) {
 			return true
 		}
-		if hasEncloserNSEC3(records, closest) && provesClosestEncloser(records, name, closest) && coversDenialName(records, "*."+closest) {
+		if hasEncloserNSEC3(records, closest) && provesClosestEncloser(records, name, closest, optOut) && coversDenialName(records, "*."+closest, true) {
 			return true
 		}
 		if closest == "." {
@@ -1294,14 +1325,14 @@ func wildcardFQDN(closest string) string {
 	return "*." + closest
 }
 
-func provesClosestEncloser(records []dns.RR, name, closest string) bool {
+func provesClosestEncloser(records []dns.RR, name, closest string, optOut bool) bool {
 	name, closest = normalizeFQDN(name), normalizeFQDN(closest)
 	next := nextCloserFQDN(name, closest)
 	if hasExactNSEC(records, closest) {
 		return coversNSECName(records, next)
 	}
 	if hasEncloserNSEC3(records, closest) {
-		return coversNSEC3Name(records, next)
+		return coversNSEC3Name(records, next, optOut)
 	}
 	return false
 }
@@ -1313,12 +1344,15 @@ func provesClosestEncloser(records []dns.RR, name, closest string) bool {
 // the validator check just that, and RFC 4035 sections 3.1.3.3 and 5.3.4 ask
 // the same of NSEC. oisd.nl answers big.oisd.nl this way, with one NSEC3 at
 // the wildcard's hash.
-func provesWildcardExpansion(records []dns.RR, name, closest string) bool {
-	return coversDenialName(records, nextCloserFQDN(name, closest))
+func provesWildcardExpansion(records []dns.RR, name, closest string, optOut bool) bool {
+	return coversDenialName(records, nextCloserFQDN(name, closest), optOut)
 }
 
-func coversDenialName(records []dns.RR, name string) bool {
-	return coversNSECName(records, name) || coversNSEC3Name(records, name)
+// coversDenialName reports an NSEC or NSEC3 record covering name. optOut lets
+// an opt-out NSEC3 count, which is fine for a wildcard but leaves a next
+// closer name possibly an unsigned delegation.
+func coversDenialName(records []dns.RR, name string, optOut bool) bool {
+	return coversNSECName(records, name) || coversNSEC3Name(records, name, optOut)
 }
 
 func hasExactNSEC(records []dns.RR, name string) bool {
@@ -1349,18 +1383,22 @@ func coversNSECName(records []dns.RR, name string) bool {
 	name = normalizeFQDN(name)
 	return slices.ContainsFunc(records, func(record dns.RR) bool {
 		nsec, ok := record.(*dns.NSEC)
-		return ok && nsecCovers(nsec, name) && !nsecDelegatesAbove(nsec, name)
+		// An NSEC whose owner or next name sits below name covers it in
+		// canonical order, but shows it is an empty non-terminal that exists.
+		return ok && nsecCovers(nsec, name) && !nsecProvesNameExists(nsec, name) && !nsecDelegatesAbove(nsec, name)
 	})
 }
 
-func coversNSEC3Name(records []dns.RR, name string) bool {
+// coversNSEC3Name reports an NSEC3 record covering name. Unless optOut, one
+// with the opt-out flag doesn't count.
+func coversNSEC3Name(records []dns.RR, name string, optOut bool) bool {
 	name = normalizeFQDN(name)
 	return slices.ContainsFunc(records, func(record dns.RR) bool {
 		nsec3, ok := record.(*dns.NSEC3)
 		// Cover alone counts the owner hash as covered, and an unknown hash
 		// algorithm hashes to "", which sorts below every interval. A record
 		// that matches the name proves it exists (RFC 5155 section 8.3).
-		return ok && nsec3.Hash == dns.SHA1 && nsec3.Cover(name) && !nsec3.Match(name)
+		return ok && nsec3.Hash == dns.SHA1 && nsec3.Cover(name) && !nsec3.Match(name) && (optOut || nsec3.Flags&1 == 0)
 	})
 }
 

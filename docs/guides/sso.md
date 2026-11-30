@@ -36,7 +36,7 @@ Switch an account to SSO-only under its **Sign-In** settings only after testing.
 
 ## Move to a new issuer
 
-Each link remembers the issuer it was made under and only accepts sign-ins from that issuer, because a subject is only unique within the provider that issued it. When you run the wizard with a different issuer URL, the review step shows how many accounts are linked to the old one. Leave **Keep their sign-ins with this provider** ticked if it is the same provider at a new address, and the links move to the new issuer when you finish. Clear it if this is a different provider: those accounts then need another way in until someone links them again.
+Each link remembers the issuer it was made under and only accepts sign-ins from that issuer, because a subject is only unique within the provider that issued it. When you run the wizard with a different issuer URL, the review step shows how many accounts are linked to the old one. Tick **Keep their sign-ins with this provider** only if it is the same provider at a new address, and the links move to the new issuer when you finish. It starts clear, which is right for a different provider: those accounts then need another way in until someone links them again. Links made before Sable recorded issuers are held to the provider that was configured when Sable started, so a new provider can't claim them either.
 
 If the issuer is changed in the configuration file instead, linked accounts are refused until you run the wizard and keep their sign-ins.
 

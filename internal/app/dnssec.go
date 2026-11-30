@@ -55,6 +55,21 @@ func (signer *dnssecSigner) managesKeys() bool {
 	return signer.leading == nil || signer.leading()
 }
 
+type recoverySigningKey struct{}
+
+// withRecoverySigning marks ctx as a recovery promotion's zone update. The
+// replica is about to lead, and the serials it advances must be signed now:
+// left to the refresher, the new SOA would ride with the old RRSIG(SOA) for
+// days and validating resolvers would refuse the zone.
+func withRecoverySigning(ctx context.Context) context.Context {
+	return context.WithValue(ctx, recoverySigningKey{}, true)
+}
+
+func recoverySigning(ctx context.Context) bool {
+	marked, _ := ctx.Value(recoverySigningKey{}).(bool)
+	return marked
+}
+
 type dnssecKeyMaterial struct {
 	DNSKEY     string `json:"dnskey"`
 	PrivateKey string `json:"private_key"`
@@ -94,11 +109,13 @@ func (signer *dnssecSigner) Rotate(ctx context.Context, zone *zonemodel.Zone) er
 }
 
 func (signer *dnssecSigner) signZone(ctx context.Context, zone *zonemodel.Zone, _ bool) error {
-	if !signer.managesKeys() {
+	if !signer.managesKeys() && !recoverySigning(ctx) {
 		// A replica re-signing on its own clock would bump the SOA serial
 		// and send NOTIFY for records the primary never published. It
 		// serves what the primary signed; the replica alert source warns if
 		// those signatures near expiry because the primary has gone quiet.
+		// A recovery promotion signs with the replicated keys, as
+		// signingKeys hands a replica.
 		return nil
 	}
 	base := removeManagedDNSSECRecords(zone.Records)
