@@ -94,7 +94,7 @@ func (store *Store) UpdatePasskey(ctx context.Context, key auth.Passkey, credent
 	if err != nil {
 		return err
 	}
-	result, err := store.database.ExecContext(ctx, "UPDATE sable_passkeys SET data = "+store.placeholder(1)+" WHERE id = "+store.placeholder(2)+" AND data = "+store.placeholder(3), string(data), key.ID, string(old))
+	result, err := store.exec(ctx, "UPDATE sable_passkeys SET data = "+store.placeholder(1)+" WHERE id = "+store.placeholder(2)+" AND data = "+store.placeholder(3), string(data), key.ID, string(old))
 	if err != nil {
 		return err
 	}

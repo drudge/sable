@@ -27,7 +27,7 @@ func (store *Store) SetInsightFeedback(ctx context.Context, feedback insights.Fe
 	if !feedback.Until.IsZero() {
 		until = feedback.Until.UTC()
 	}
-	_, err := store.database.ExecContext(ctx, `
+	_, err := store.exec(ctx, `
 INSERT INTO sable_insight_feedback (finding_id, action, until_at, label, created_by, created_at)
 VALUES (`+store.placeholders(6)+`)
 ON CONFLICT (finding_id) DO UPDATE SET action = excluded.action, until_at = excluded.until_at,
@@ -41,7 +41,7 @@ ON CONFLICT (finding_id) DO UPDATE SET action = excluded.action, until_at = excl
 
 // DeleteInsightFeedback forgets what an operator said about a finding.
 func (store *Store) DeleteInsightFeedback(ctx context.Context, findingID string) error {
-	if _, err := store.database.ExecContext(ctx, "DELETE FROM sable_insight_feedback WHERE finding_id = "+store.placeholder(1), findingID); err != nil {
+	if _, err := store.exec(ctx, "DELETE FROM sable_insight_feedback WHERE finding_id = "+store.placeholder(1), findingID); err != nil {
 		return fmt.Errorf("delete insight feedback: %w", err)
 	}
 	return nil
@@ -50,7 +50,7 @@ func (store *Store) DeleteInsightFeedback(ctx context.Context, findingID string)
 // InsightFeedback lists the feedback that still hides a finding at a moment,
 // and forgets snoozes that have run out.
 func (store *Store) InsightFeedback(ctx context.Context, now time.Time) ([]insights.Feedback, error) {
-	if _, err := store.database.ExecContext(ctx,
+	if _, err := store.exec(ctx,
 		"DELETE FROM sable_insight_feedback WHERE action = "+store.placeholder(1)+" AND until_at <= "+store.placeholder(2),
 		insights.FeedbackSnooze, now.UTC()); err != nil {
 		return nil, fmt.Errorf("forget expired insight feedback: %w", err)
@@ -126,7 +126,7 @@ func (store *Store) AlertsSent(ctx context.Context, target string) (map[string]t
 // nothing to send.
 func (store *Store) MarkAlertsSent(ctx context.Context, target string, ids []string, at time.Time) error {
 	for _, id := range ids {
-		if _, err := store.database.ExecContext(ctx, `
+		if _, err := store.exec(ctx, `
 INSERT INTO sable_insight_notified (target, finding_id, notified_at) VALUES (`+store.placeholders(3)+`)
 ON CONFLICT (target, finding_id) DO UPDATE SET notified_at = excluded.notified_at`, target, id, at.UTC()); err != nil {
 			return fmt.Errorf("record notified insight: %w", err)
@@ -142,7 +142,7 @@ ON CONFLICT (target, finding_id) DO UPDATE SET notified_at = excluded.notified_a
 // alert again if it comes back.
 func (store *Store) ForgetAlertsSent(ctx context.Context, target string, ids []string) error {
 	for _, id := range ids {
-		if _, err := store.database.ExecContext(ctx,
+		if _, err := store.exec(ctx,
 			"DELETE FROM sable_insight_notified WHERE target = "+store.placeholder(1)+" AND finding_id = "+store.placeholder(2), target, id); err != nil {
 			return fmt.Errorf("forget notified insight: %w", err)
 		}

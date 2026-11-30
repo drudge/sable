@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,6 +26,9 @@ type rollupTier struct {
 	source string
 	// fromKey and untilKey bound the buckets the tier holds complete sums for.
 	fromKey, untilKey string
+	// floorKey is the first bucket retention has not pruned. Compaction never
+	// writes a bucket or moves fromKey below it.
+	floorKey string
 }
 
 const minuteRollupTable = "sable_query_log_rollup"
@@ -33,10 +37,12 @@ var (
 	hourRollupTier = rollupTier{
 		table: "sable_query_log_rollup_hour", size: time.Hour, source: minuteRollupTable,
 		fromKey: "query_log_rollup_hour_from", untilKey: "query_log_rollup_hour_until",
+		floorKey: "query_log_rollup_hour_floor",
 	}
 	dayRollupTier = rollupTier{
 		table: "sable_query_log_rollup_day", size: 24 * time.Hour, source: "sable_query_log_rollup_hour",
 		fromKey: "query_log_rollup_day_from", untilKey: "query_log_rollup_day_until",
+		floorKey: "query_log_rollup_day_floor",
 	}
 	// rollupTiers lists the tiers finest first, the order they are filled in:
 	// days are summed from hours.
@@ -199,10 +205,12 @@ func (store *Store) compactTier(ctx context.Context, tier rollupTier, sourceFrom
 	// Forward: the newest bucket again, then everything since.
 	for begin := maxTime(first, maxTime(coverage.from, coverage.until.Add(-tier.size))); begin.Before(last); {
 		end := minTime(last, begin.Add(max(rollupCompactChunk, tier.size)))
-		if err := store.compactBuckets(ctx, tier, begin, end, minTime(coverage.from, begin), end); err != nil {
+		floor, err := store.compactBuckets(ctx, tier, begin, end, minTime(coverage.from, begin), end)
+		if err != nil {
 			return tierCoverage{}, err
 		}
 		coverage.from, coverage.until, begin = minTime(coverage.from, begin), end, end
+		first, coverage = raiseToFloor(first, coverage, floor)
 	}
 	// Backward: older history, newest first, so recent windows speed up first.
 	for coverage.from.After(first) {
@@ -210,10 +218,12 @@ func (store *Store) compactTier(ctx context.Context, tier rollupTier, sourceFrom
 			return tierCoverage{}, err
 		}
 		begin := maxTime(first, coverage.from.Add(-max(rollupCompactChunk, tier.size)))
-		if err := store.compactBuckets(ctx, tier, begin, coverage.from, begin, coverage.until); err != nil {
+		floor, err := store.compactBuckets(ctx, tier, begin, coverage.from, begin, coverage.until)
+		if err != nil {
 			return tierCoverage{}, err
 		}
 		coverage.from = begin
+		first, coverage = raiseToFloor(first, coverage, floor)
 	}
 	if coverage.from.Before(first) {
 		// Older buckets were pruned along with the minutes they summed.
@@ -222,18 +232,51 @@ func (store *Store) compactTier(ctx context.Context, tier rollupTier, sourceFrom
 	return coverage, nil
 }
 
+// raiseToFloor moves a compaction pass that retention overtook up to the
+// tier's floor, so it stops working back into pruned history.
+func raiseToFloor(first time.Time, coverage tierCoverage, floor time.Time) (time.Time, tierCoverage) {
+	if !floor.After(first) {
+		return first, coverage
+	}
+	coverage.from = maxTime(coverage.from, floor)
+	coverage.until = maxTime(coverage.until, coverage.from)
+	return floor, coverage
+}
+
 // compactBuckets sums every bucket of the tier in [start, end) from its source
-// and records that the tier then holds [from, until).
-func (store *Store) compactBuckets(ctx context.Context, tier rollupTier, start, end, from, until time.Time) error {
+// and records that the tier then holds [from, until). It reports the tier's
+// floor as its transaction found it.
+//
+// The sums are read before the transaction, and a prune can land in between:
+// it moves the floor, deletes the minutes, and deletes the tier's buckets
+// below the floor. Writing those sums then would bring back buckets counted
+// from minutes that are now gone, and moving from back below the floor would
+// have reads trust them. So the transaction reads the floor again and leaves
+// everything below it alone.
+func (store *Store) compactBuckets(ctx context.Context, tier rollupTier, start, end, from, until time.Time) (time.Time, error) {
 	rollups := make([]queryLogRollup, 0)
 	for bucket := start; bucket.Before(end); bucket = bucket.Add(tier.size) {
 		summed, err := store.sumRollups(ctx, tier.source, queryLogRollupDimensions, bucket, bucket.Add(tier.size))
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 		rollups = append(rollups, summed...)
 	}
-	return store.withTx(ctx, tier.table+" compaction", func(transaction *sql.Tx) error {
+	if store.compactionSummed != nil {
+		store.compactionSummed(tier, start, end)
+	}
+	var floor time.Time
+	err := store.withTx(ctx, tier.table+" compaction", func(transaction *sql.Tx) error {
+		var err error
+		if floor, err = store.metaMoment(ctx, transaction, tier.floorKey); err != nil {
+			return err
+		}
+		if floor.After(start) {
+			start = minTime(floor, end)
+			rollups = slices.DeleteFunc(rollups, func(rollup queryLogRollup) bool { return rollup.bucket.Before(floor) })
+			from = maxTime(from, floor)
+			until = maxTime(until, from)
+		}
 		builder := store.newSQLBuilder()
 		statement := "DELETE FROM " + tier.table + " WHERE " + store.dimensionCondition(queryLogRollupDimensions, builder.Bind) +
 			" AND bucket_start >= " + builder.Bind(start) + " AND bucket_start < " + builder.Bind(end)
@@ -255,6 +298,23 @@ func (store *Store) compactBuckets(ctx context.Context, tier rollupTier, start, 
 		}
 		return nil
 	})
+	return floor, err
+}
+
+// metaMoment reads a time kept in sable_metadata, the zero time when unset.
+func (store *Store) metaMoment(ctx context.Context, executor metadataExecutor, key string) (time.Time, error) {
+	raw, found, err := store.getMeta(ctx, executor, key)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
+	}
+	if !found {
+		return time.Time{}, nil
+	}
+	moment, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
+	}
+	return moment.UTC(), nil
 }
 
 // sumRollups totals one bucket's worth of a finer table by dimension and value.
@@ -340,16 +400,11 @@ func (store *Store) insertTierRows(ctx context.Context, transaction interface {
 	return nil
 }
 
-// pruneRollupTiers drops every coarser bucket that summed a pruned minute and
-// moves each tier's start past them, so what survives of a bucket cut in two
-// is counted from its remaining minutes. The start moves first, in a short
-// transaction of its own, so a read between the chunked deletes never counts
-// on a tier bucket that is half gone.
+// pruneRollupTiers drops every coarser bucket that summed a pruned minute, so
+// what survives of a bucket cut in two is counted from its remaining minutes.
+// raiseTierFloors has already moved each tier's start past them.
 func (store *Store) pruneRollupTiers(ctx context.Context, through time.Time) error {
 	for _, tier := range rollupTiers {
-		if err := store.moveTierStart(ctx, tier, through.UTC().Truncate(tier.size).Add(tier.size)); err != nil {
-			return err
-		}
 		builder := store.newSQLBuilder()
 		condition := store.dimensionCondition(queryLogRollupDimensions, builder.Bind) + " AND bucket_start <= " + builder.Bind(through)
 		if _, err := store.deleteInChunks(ctx, tier.table, condition, builder.Args()...); err != nil {
@@ -359,10 +414,32 @@ func (store *Store) pruneRollupTiers(ctx context.Context, through time.Time) err
 	return nil
 }
 
-// moveTierStart moves a tier's coverage bounds up to first where they sit
-// before it.
+// raiseTierFloors moves every tier's floor and coverage start past the
+// buckets a prune through the given minute is about to delete. It runs before
+// any deleting starts, the minutes included, so neither a read nor a
+// compaction pass in between ever relies on a bucket that is half gone.
+func (store *Store) raiseTierFloors(ctx context.Context, through time.Time) error {
+	for _, tier := range rollupTiers {
+		if err := store.moveTierStart(ctx, tier, through.UTC().Truncate(tier.size).Add(tier.size)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// moveTierStart raises a tier's floor to first, and its coverage bounds up to
+// first where they sit before it.
 func (store *Store) moveTierStart(ctx context.Context, tier rollupTier, first time.Time) error {
 	return store.withTx(ctx, tier.table+" prune", func(transaction *sql.Tx) error {
+		floor, err := store.metaMoment(ctx, transaction, tier.floorKey)
+		if err != nil {
+			return err
+		}
+		if floor.Before(first) {
+			if err := store.setMeta(ctx, transaction, tier.floorKey, metaTime(first)); err != nil {
+				return fmt.Errorf("record %s: %w", tier.floorKey, err)
+			}
+		}
 		for _, key := range []string{tier.fromKey, tier.untilKey} {
 			raw, found, err := store.getMeta(ctx, transaction, key)
 			if err != nil {

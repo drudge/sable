@@ -91,13 +91,13 @@ CREATE TABLE IF NOT EXISTS sable_query_stats_totals (
 )`}
 }
 
-// RecordQueryStats adds bucket deltas and replaces the lifetime totals in one
-// transaction. Buckets accumulate on conflict so a partially written bucket can
+// RecordQueryStats adds bucket deltas and lifetime total deltas in one
+// transaction. Both accumulate on conflict so a partially written bucket can
 // be topped up later, and so clustered nodes sharing a database sum instead of
 // overwriting each other.
 func (store *Store) RecordQueryStats(ctx context.Context, buckets []QueryStatsBucket, totals QueryStatsTotals) error {
 	if len(buckets) == 0 {
-		return store.replaceQueryStatsTotals(ctx, totals)
+		return store.addQueryStatsTotals(ctx, totals)
 	}
 	return store.withTx(ctx, "query statistics write", func(transaction *sql.Tx) error {
 		statement, err := transaction.PrepareContext(ctx, store.queryStatsInsert())
@@ -122,8 +122,8 @@ func (store *Store) RecordQueryStats(ctx context.Context, buckets []QueryStatsBu
 	})
 }
 
-func (store *Store) replaceQueryStatsTotals(ctx context.Context, totals QueryStatsTotals) error {
-	if _, err := store.database.ExecContext(ctx, store.queryStatsTotalsUpsert(), queryStatsTotalValues(totals)...); err != nil {
+func (store *Store) addQueryStatsTotals(ctx context.Context, totals QueryStatsTotals) error {
+	if _, err := store.exec(ctx, store.queryStatsTotalsUpsert(), queryStatsTotalValues(totals)...); err != nil {
 		return fmt.Errorf("write query statistics totals: %w", err)
 	}
 	return nil
@@ -147,22 +147,22 @@ func (store *Store) queryStatsTotalsUpsert() string {
 	return `INSERT INTO sable_query_stats_totals (id, ` + queryStatsTotalColumns + `)
 VALUES (` + store.placeholders(17) + `)
 ON CONFLICT (id) DO UPDATE SET
-    queries = excluded.queries,
-    no_error = excluded.no_error,
-    server_failures = excluded.server_failures,
-    nx_domain = excluded.nx_domain,
-    refused = excluded.refused,
-    blocked = excluded.blocked,
-    failures = excluded.failures,
-    upstream_errors = excluded.upstream_errors,
-    cache_hits = excluded.cache_hits,
-    cache_misses = excluded.cache_misses,
-    routed_queries = excluded.routed_queries,
-    local_answers = excluded.local_answers,
-    authoritative_answers = excluded.authoritative_answers,
-    dnssec_secure = excluded.dnssec_secure,
-    dnssec_insecure = excluded.dnssec_insecure,
-    dnssec_bogus = excluded.dnssec_bogus`
+    queries = sable_query_stats_totals.queries + excluded.queries,
+    no_error = sable_query_stats_totals.no_error + excluded.no_error,
+    server_failures = sable_query_stats_totals.server_failures + excluded.server_failures,
+    nx_domain = sable_query_stats_totals.nx_domain + excluded.nx_domain,
+    refused = sable_query_stats_totals.refused + excluded.refused,
+    blocked = sable_query_stats_totals.blocked + excluded.blocked,
+    failures = sable_query_stats_totals.failures + excluded.failures,
+    upstream_errors = sable_query_stats_totals.upstream_errors + excluded.upstream_errors,
+    cache_hits = sable_query_stats_totals.cache_hits + excluded.cache_hits,
+    cache_misses = sable_query_stats_totals.cache_misses + excluded.cache_misses,
+    routed_queries = sable_query_stats_totals.routed_queries + excluded.routed_queries,
+    local_answers = sable_query_stats_totals.local_answers + excluded.local_answers,
+    authoritative_answers = sable_query_stats_totals.authoritative_answers + excluded.authoritative_answers,
+    dnssec_secure = sable_query_stats_totals.dnssec_secure + excluded.dnssec_secure,
+    dnssec_insecure = sable_query_stats_totals.dnssec_insecure + excluded.dnssec_insecure,
+    dnssec_bogus = sable_query_stats_totals.dnssec_bogus + excluded.dnssec_bogus`
 }
 
 func queryStatsTotalValues(totals QueryStatsTotals) []any {
@@ -252,7 +252,7 @@ FROM sable_query_stats_totals WHERE id = `+store.placeholder(1), 1).Scan(
 // PruneQueryStats drops buckets older than the retention window. Lifetime
 // totals live in their own row and are unaffected.
 func (store *Store) PruneQueryStats(ctx context.Context, before time.Time) error {
-	if _, err := store.database.ExecContext(
+	if _, err := store.exec(
 		ctx,
 		"DELETE FROM sable_query_stats WHERE bucket_start < "+store.placeholder(1),
 		before.UTC().Unix(),

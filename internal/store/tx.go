@@ -36,16 +36,11 @@ func (store *Store) withTxOptions(ctx context.Context, options *sql.TxOptions, w
 // and then in order, for as long as ctx allows and at most writerWaitLimit,
 // so busy_timeout is left to cover other processes.
 func (store *Store) runTx(ctx context.Context, options *sql.TxOptions, priority writePriority, what string, fn func(*sql.Tx) error) error {
-	if store.writer != nil {
-		limit := store.writerWait
-		if limit <= 0 {
-			limit = writerWaitLimit
-		}
-		if err := store.writer.acquire(ctx, priority, limit); err != nil {
-			return fmt.Errorf("begin %s: %w", what, err)
-		}
-		defer store.writer.release()
+	release, err := store.takeWriter(ctx, priority)
+	if err != nil {
+		return fmt.Errorf("begin %s: %w", what, err)
 	}
+	defer release()
 	transaction, err := store.database.BeginTx(ctx, options)
 	if err != nil {
 		return fmt.Errorf("begin %s: %w", what, err)
@@ -59,4 +54,35 @@ func (store *Store) runTx(ctx context.Context, options *sql.TxOptions, priority 
 		return fmt.Errorf("commit %s: %w", what, err)
 	}
 	return nil
+}
+
+// takeWriter waits for this process's SQLite writer by priority, for as long
+// as ctx allows and at most writerWaitLimit, and returns the function that
+// hands it on. PostgreSQL has no single writer, so there it returns at once.
+func (store *Store) takeWriter(ctx context.Context, priority writePriority) (func(), error) {
+	if store.writer == nil {
+		return func() {}, nil
+	}
+	limit := store.writerWait
+	if limit <= 0 {
+		limit = writerWaitLimit
+	}
+	if err := store.writer.acquire(ctx, priority, limit); err != nil {
+		return nil, err
+	}
+	return store.writer.release, nil
+}
+
+// exec runs one write statement outside a transaction. It waits its turn on
+// the SQLite writer like a transaction does: a statement run straight on the
+// pool skipped the queue, so a 5,000-row prune chunk or a token's last-used
+// stamp competed with urgent DHCP lease saves under busy_timeout's unfair
+// polling instead of waiting behind them.
+func (store *Store) exec(ctx context.Context, query string, arguments ...any) (sql.Result, error) {
+	release, err := store.takeWriter(ctx, writeNormal)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return store.database.ExecContext(ctx, query, arguments...)
 }

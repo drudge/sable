@@ -561,7 +561,7 @@ GROUP BY roles.built_in`, roleID).Scan(&builtIn, &users)
 	if users > 0 {
 		return errors.New("remove all users from this role before deleting it")
 	}
-	_, err = store.database.ExecContext(ctx, "DELETE FROM sable_roles WHERE id = "+store.placeholder(1), roleID)
+	_, err = store.exec(ctx, "DELETE FROM sable_roles WHERE id = "+store.placeholder(1), roleID)
 	return err
 }
 
@@ -587,7 +587,7 @@ func (store *Store) RevokeSession(ctx context.Context, hashPrefix string) error 
 }
 
 func (store *Store) DeleteAPIToken(ctx context.Context, tokenID int64) error {
-	result, err := store.database.ExecContext(ctx, "DELETE FROM sable_api_tokens WHERE id = "+store.placeholder(1), tokenID)
+	result, err := store.exec(ctx, "DELETE FROM sable_api_tokens WHERE id = "+store.placeholder(1), tokenID)
 	if err != nil {
 		return fmt.Errorf("revoke API token: %w", err)
 	}

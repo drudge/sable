@@ -51,6 +51,9 @@ type Store struct {
 	// queryLogRows is the query log's row count as of its last prune; see
 	// queryLogCount.
 	queryLogRows queryLogCount
+	// compactionSummed, when set, runs between a compaction chunk reading its
+	// sums and writing them. Tests use it to land a prune in that gap.
+	compactionSummed func(tier rollupTier, start, end time.Time)
 }
 
 const maximumRecentQueryEvents = 1_000
@@ -70,6 +73,7 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s database: %w", driver, err)
 	}
+	limitPool(database, driver)
 	store := &Store{database: database, driver: driver}
 	if driver == "sqlite" {
 		store.writer = &writerQueue{}
@@ -83,6 +87,37 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		return nil, err
 	}
 	return store, nil
+}
+
+// Pool limits. database/sql opens connections without bound by default. On
+// PostgreSQL every node sharing the server draws on one max_connections
+// (100 by default), so a burst on one node could lock the others out; on
+// SQLite every connection carries its own page cache. The caps sit well above
+// what a node uses in steady state, since a goroutine reading rows while it
+// queries again holds two at once.
+const (
+	postgresMaxOpenConnections = 20
+	postgresMaxIdleConnections = 5
+	sqliteMaxOpenConnections   = 32
+	sqliteMaxIdleConnections   = 4
+	// Idle connections close after this long, so a burst's extra
+	// connections don't linger.
+	poolMaxIdleTime = 5 * time.Minute
+	// PostgreSQL connections are replaced after this long, so a failover or
+	// a pooler in front of the server rebalances them.
+	postgresMaxLifetime = 30 * time.Minute
+)
+
+func limitPool(database *sql.DB, driver string) {
+	database.SetConnMaxIdleTime(poolMaxIdleTime)
+	if driver == "postgres" {
+		database.SetMaxOpenConns(postgresMaxOpenConnections)
+		database.SetMaxIdleConns(postgresMaxIdleConnections)
+		database.SetConnMaxLifetime(postgresMaxLifetime)
+		return
+	}
+	database.SetMaxOpenConns(sqliteMaxOpenConnections)
+	database.SetMaxIdleConns(sqliteMaxIdleConnections)
 }
 
 func (store *Store) Close() error {
@@ -252,6 +287,9 @@ func (store *Store) PruneQueryEvents(ctx context.Context, before time.Time) erro
 	// from before the exact cutoff. Surviving rows in that partial minute remain
 	// available through the raw log boundary query.
 	bucket := before.Truncate(time.Minute)
+	if err := store.raiseTierFloors(ctx, bucket); err != nil {
+		return err
+	}
 	if _, err := store.deleteInChunks(ctx, minuteRollupTable, "bucket_start <= "+store.placeholder(1), bucket); err != nil {
 		return fmt.Errorf("prune query log rollups: %w", err)
 	}
@@ -298,9 +336,16 @@ func (store *Store) deleteInChunks(ctx context.Context, table, condition string,
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
+		// Each chunk takes the writer on its own, so urgent writes get in
+		// between chunks, and the timeout covers the statement, not the wait.
+		release, err := store.takeWriter(ctx, writeNormal)
+		if err != nil {
+			return total, err
+		}
 		chunkContext, cancel := context.WithTimeout(ctx, pruneChunkTimeout)
 		result, err := store.database.ExecContext(chunkContext, statement, arguments...)
 		cancel()
+		release()
 		if err != nil {
 			return total, err
 		}

@@ -231,8 +231,11 @@ type statsHistory struct {
 	pending       map[int64]chartedCounters
 	lastActivity  time.Time
 	retention     time.Duration
-	lifetime      lifetimeCounters
-	lifetimeDirty bool
+	lifetime lifetimeCounters
+	// unflushed is what this process has counted since its last successful
+	// write. The store adds it to the shared totals, so nodes that share one
+	// database each add their own share instead of replacing the others'.
+	unflushed lifetimeCounters
 	// storeReads keeps persisted buckets briefly, so every open dashboard
 	// polling the same window shares one store read.
 	storeReads shortCache[statsReadKey, []store.QueryStatsBucket]
@@ -310,7 +313,7 @@ func (history *statsHistory) record(at time.Time, stats dnsserver.Stats) {
 		return
 	}
 	history.lifetime.add(delta)
-	history.lifetimeDirty = true
+	history.unflushed.add(delta)
 	if delta.chartedCounters.empty() {
 		return
 	}
@@ -346,7 +349,7 @@ func (history *statsHistory) trimMemory(now time.Time) {
 // them instead of losing the activity.
 func (history *statsHistory) flush(ctx context.Context) error {
 	history.mu.Lock()
-	if history.store == nil || (len(history.pending) == 0 && !history.lifetimeDirty) {
+	if history.store == nil || (len(history.pending) == 0 && history.unflushed.empty()) {
 		history.mu.Unlock()
 		return nil
 	}
@@ -356,9 +359,9 @@ func (history *statsHistory) flush(ctx context.Context) error {
 		buckets = append(buckets, counters.storeBucket(time.Unix(key, 0).UTC()))
 	}
 	sort.Slice(buckets, func(left, right int) bool { return buckets[left].Start.Before(buckets[right].Start) })
-	totals := history.lifetime
+	totals := history.unflushed
 	history.pending = make(map[int64]chartedCounters)
-	history.lifetimeDirty = false
+	history.unflushed = lifetimeCounters{}
 	history.mu.Unlock()
 
 	err := backing.RecordQueryStats(ctx, buckets, totals.storeTotals())
@@ -372,7 +375,7 @@ func (history *statsHistory) flush(ctx context.Context) error {
 			retry.add(chartedFromStore(bucket))
 			history.pending[key] = retry
 		}
-		history.lifetimeDirty = true
+		history.unflushed.add(totals)
 		history.mu.Unlock()
 		return err
 	}
