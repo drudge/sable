@@ -45,14 +45,18 @@ func (source dnssecReplicaAlertSource) Alerts(_ context.Context, now time.Time) 
 			"Replicas never sign, so bring the primary back or promote a replica before then; validating resolvers refuse the zone once they lapse.",
 			node.Name, zone.Name, alertIn(expires, now))
 		reasons := []string{"Expires " + alertIn(expires, now)}
+		id := "cluster.dnssec-expiring:" + node.key() + ":" + zone.Name
 		if !now.Before(expires) {
+			// Its own ID: destinations get each alert once, so the
+			// escalation would never go out under the warning's.
+			id = "cluster.dnssec-expired:" + node.key() + ":" + zone.Name
 			headline = zone.Name + " signatures expired"
 			summary = fmt.Sprintf("The signatures %s serves for %s expired %s, so validating resolvers refuse the zone. "+
 				"Bring the primary back or promote a replica, which re-signs it.", node.Name, zone.Name, alertAgo(expires, now))
 			reasons = []string{"Expired " + alertAgo(expires, now)}
 		}
 		news = append(news, alerts.Alert{
-			ID:    "cluster.dnssec-expiring:" + node.key() + ":" + zone.Name,
+			ID:    id,
 			Group: config.AlertGroupCluster, Kind: "cluster.dnssec-expiring", Problem: true, Tone: alerts.ToneAttention,
 			Title: "DNSSEC signatures expiring", Subject: zone.Name, Headline: headline, Summary: summary, Reasons: reasons,
 			Path: clusterPath, PathLabel: clusterPathLabel, ObservedAt: now,

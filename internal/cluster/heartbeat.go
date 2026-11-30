@@ -439,6 +439,11 @@ func (service *Service) primaryHeartbeatLocked(updateStatus *NodeUpdateStatus, p
 		StateDigest:       service.manifest.StateDigest,
 		UpSince:           service.startedAt, SentAt: service.clock(),
 	}
+	if service.snapshotUnreadable {
+		// Claiming the digest would tell the primary this node has the
+		// state; it has a file it can't open.
+		heartbeat.StateDigest = ""
+	}
 	if found {
 		if service.clockChallengeFor == primary.ID {
 			heartbeat.ClockChallenge = service.clockChallenge
@@ -497,15 +502,21 @@ func (service *Service) adoptSyncConfiguration(ctx context.Context, primary memb
 		return nil
 	}
 	stateChanged := candidate.StateDigest != active.StateDigest
+	// A snapshot startup could not open is fetched again: the heartbeat
+	// sent no digest for it, so the primary sends the state.
+	refetch := service.snapshotUnreadable && len(configuration.StateSnapshot) > 0
 	previousGeneration := active.Generation
 	service.mu.RUnlock()
-	if stateChanged {
+	if stateChanged || refetch {
 		if len(configuration.StateSnapshot) == 0 {
 			return errors.New("cluster primary omitted the required state snapshot")
 		}
 		if err := service.applyState(ctx, candidate.StateDigest, configuration.StateSnapshot); err != nil {
 			return err
 		}
+		service.mu.Lock()
+		service.snapshotUnreadable = false
+		service.mu.Unlock()
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()

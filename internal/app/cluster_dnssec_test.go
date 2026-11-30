@@ -244,7 +244,9 @@ func TestDNSSECRefresherSkipsReplicas(t *testing.T) {
 }
 
 // A replica warns when the primary's signatures near expiry without fresh
-// ones arriving, and says so again once they lapse.
+// ones arriving, and says so again once they lapse. The lapse has an ID of
+// its own: destinations get each alert ID once, so under the warning's ID
+// the escalation never went out (Gemini's third review).
 func TestReplicaWarnsBeforeThePrimarysSignaturesExpire(t *testing.T) {
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
 	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
@@ -270,7 +272,44 @@ func TestReplicaWarnsBeforeThePrimarysSignaturesExpire(t *testing.T) {
 		t.Fatalf("near expiry = %+v", found)
 	}
 	expired, _ := source.Alerts(context.Background(), expires.Add(time.Hour))
-	if len(expired) != 1 || expired[0].ID != found[0].ID || expired[0].Headline != zone.Name+" signatures expired" {
+	if len(expired) != 1 || expired[0].ID == found[0].ID || expired[0].Headline != zone.Name+" signatures expired" {
 		t.Fatalf("after expiry = %+v", expired)
+	}
+}
+
+// Gemini's third review: a recovery promotion advances every serial while
+// the node is still a replica. Unsigned, the new SOA rode with the old
+// RRSIG(SOA) until the refresher came round, days later, and validating
+// resolvers refused the zone. The replica signs that update with the keys it
+// holds.
+func TestRecoveryPromotionSignsTheAdvancedSerials(t *testing.T) {
+	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
+	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
+	replica := newDNSSECClusterNode(t, false, &now)
+	primary.syncTo(t, replica)
+	before := replica.zones.Current().Zones[0]
+	if !zonemodel.OwnsSerial(before) {
+		t.Fatal("setup: the test zone's serial should be Sable's")
+	}
+
+	if err := replica.replicator.PrepareRecovery(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	after := replica.zones.Current().Zones[0]
+	oldSerial, _ := zonemodel.Serial(before)
+	if serial, _ := zonemodel.Serial(after); serial != oldSerial+recoverySerialGap {
+		t.Fatalf("serial = %d; want %d", serial, oldSerial+recoverySerialGap)
+	}
+	verifySignedTestZone(t, after)
+	if !slices.Equal(managedDNSKEYs(after), managedDNSKEYs(before)) {
+		t.Fatal("recovery signed with keys other than the replicated ones")
+	}
+
+	// Outside a recovery, the replica still leaves the zone alone.
+	if err := replica.zones.UpdateZones(context.Background(), func(*[]zonemodel.Zone) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(replica.zones.Current().Zones[0].Records, after.Records) {
+		t.Fatal("a replica re-signed outside a recovery")
 	}
 }
