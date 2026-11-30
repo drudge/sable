@@ -129,13 +129,18 @@ func (process *process) runWorker(run func(context.Context)) {
 // leading reports whether this node runs the cluster-wide jobs: it is not
 // clustered, or it is the primary. Before the cluster service is open it goes
 // by the role this node had when it last ran, so a replica that loads its
-// zones at startup does not act as the primary for that moment.
+// zones at startup does not act as the primary for that moment. A node joining
+// a cluster is not initialized until the join finishes, but it is about to be
+// a replica, and the state it is applying is the primary's.
 func (process *process) leading() bool {
 	service := process.openedCluster.Load()
 	if service == nil {
 		return !process.storedReplica
 	}
 	state := service.Snapshot()
+	if state.Joining {
+		return false
+	}
 	return !state.Initialized || state.LocalRole != cluster.RoleReplica
 }
 
@@ -717,6 +722,10 @@ func (process *process) startAlerts() {
 		auditLog: database, signIns: process.authentication != nil, dhcp: process.dhcp,
 	}.alertSources()...)
 	alertDispatcher.Add(clusterAlertSources(clusterService)...)
+	alertDispatcher.Add(alerts.Place(dnssecReplicaAlertSource{
+		node:  clusterAlertNode(clusterService, configurationManager),
+		zones: func() []zone.Zone { return process.zoneManager.Current().Zones },
+	}, alerts.OnReplicas))
 	watches := newWatchSource(database, process.current,
 		clusterAlertNode(clusterService, configurationManager), process.leading, clusterService.ReportedAlerts)
 	alertDispatcher.Add(watches.alertSources()...)

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -55,17 +56,30 @@ const signingKeyFileName = "node-signing.key"
 // one on first start. The private key never leaves the node: members verify
 // its heartbeats with the public half listed in the manifest, so a node that
 // is removed cannot sign as anyone else.
-func loadOrCreateSigningKey(directory string, sealer Sealer) (ed25519.PrivateKey, error) {
+//
+// A key this node cannot open, typically one a restore brought back from a
+// host with another vault key, is set aside and replaced. The node starts,
+// but its cluster no longer recognizes it, so it has to rejoin; refusing to
+// start left it with no console to do that from.
+func loadOrCreateSigningKey(directory string, sealer Sealer, logger *slog.Logger) (ed25519.PrivateKey, error) {
 	path := filepath.Join(directory, signingKeyFileName)
 	contents, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		seed, legacy, err := openFile(sealer, signingKeyFileName, contents)
-		if err != nil {
-			return nil, fmt.Errorf("open cluster signing key: %w", err)
+		seed, legacy, openErr := openFile(sealer, signingKeyFileName, contents)
+		if openErr == nil && len(seed) != ed25519.SeedSize {
+			openErr = errors.New("cluster signing key is invalid")
 		}
-		if len(seed) != ed25519.SeedSize {
-			return nil, errors.New("cluster signing key is invalid")
+		if openErr != nil {
+			aside := path + ".unreadable"
+			if err := os.Rename(path, aside); err != nil {
+				return nil, fmt.Errorf("set aside unreadable cluster signing key: %w", err)
+			}
+			if logger != nil {
+				logger.Warn("cluster signing key cannot be opened; made a new one, so this node has to rejoin its cluster",
+					"error", openErr, "set_aside", aside)
+			}
+			return createSigningKey(path, sealer)
 		}
 		if legacy {
 			if err := writeSigningKey(path, sealer, seed); err != nil {
@@ -74,17 +88,21 @@ func loadOrCreateSigningKey(directory string, sealer Sealer) (ed25519.PrivateKey
 		}
 		return ed25519.NewKeyFromSeed(seed), nil
 	case errors.Is(err, os.ErrNotExist):
-		seed := make([]byte, ed25519.SeedSize)
-		if _, err := rand.Read(seed); err != nil {
-			return nil, fmt.Errorf("generate cluster signing key: %w", err)
-		}
-		if err := writeSigningKey(path, sealer, seed); err != nil {
-			return nil, err
-		}
-		return ed25519.NewKeyFromSeed(seed), nil
+		return createSigningKey(path, sealer)
 	default:
 		return nil, fmt.Errorf("read cluster signing key: %w", err)
 	}
+}
+
+func createSigningKey(path string, sealer Sealer) (ed25519.PrivateKey, error) {
+	seed := make([]byte, ed25519.SeedSize)
+	if _, err := rand.Read(seed); err != nil {
+		return nil, fmt.Errorf("generate cluster signing key: %w", err)
+	}
+	if err := writeSigningKey(path, sealer, seed); err != nil {
+		return nil, err
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 func writeSigningKey(path string, sealer Sealer, seed []byte) error {

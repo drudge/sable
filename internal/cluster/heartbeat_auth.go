@@ -128,7 +128,10 @@ func (service *Service) authenticateHeartbeatLocked(heartbeat Heartbeat, proof H
 
 // recordSigningKeyLocked lists a member's signing key the first time an
 // authenticated heartbeat offers one, so from then on only that key speaks
-// for it. Only the primary changes the manifest.
+// for it. Only the primary changes the manifest. The heartbeat must also carry
+// the current status key: one a removal retired still authenticates an
+// unkeyed member for a short grace, but the removed node knows it too, and
+// pinning a key on its word would hand it that member for good.
 func (service *Service) recordSigningKeyLocked(heartbeat Heartbeat, proof HeartbeatProof, now time.Time) error {
 	index := -1
 	for position, node := range service.manifest.Nodes {
@@ -138,6 +141,9 @@ func (service *Service) recordSigningKeyLocked(heartbeat Heartbeat, proof Heartb
 		}
 	}
 	if index < 0 || service.manifest.Nodes[index].SigningKey != "" || proof.NodeKey == "" {
+		return nil
+	}
+	if !validHeartbeatSignature(service.manifest.StatusKey, heartbeat, proof.HMAC) {
 		return nil
 	}
 	if !validNodeHeartbeatSignature(proof.NodeKey, heartbeat, proof.NodeSignature) {

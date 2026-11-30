@@ -63,9 +63,10 @@ func managedDNSKEYs(zone zonemodel.Zone) []string {
 }
 
 // The audit's #14: every node made its own keys, so a replica published a
-// DNSKEY set the parent's DS did not name. Now the replica signs with the
-// primary's keys, serves exactly the primary's records, and settles there.
-func TestReplicaSignsWithThePrimarysKeys(t *testing.T) {
+// DNSKEY set the parent's DS did not name. Now the replica never signs: it
+// serves exactly the primary's records and, once promoted, signs with the
+// primary's keys.
+func TestReplicaServesThePrimarysSignaturesUntilPromoted(t *testing.T) {
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
 	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
 	replica := newDNSSECClusterNode(t, false, &now)
@@ -80,16 +81,33 @@ func TestReplicaSignsWithThePrimarysKeys(t *testing.T) {
 	}
 	verifySignedTestZone(t, copied)
 
-	// Hours later the replica re-signs on its own with the same keys, as it
-	// must while the primary is unreachable.
-	now = now.Add(dnssecSignatureLifetime)
+	// Inside the re-sign window the replica still serves the primary's
+	// records: re-signing on its own clock would bump the serial and NOTIFY
+	// for records the primary never published. It is warned instead.
+	now = now.Add(dnssecSignatureLifetime - dnssecResignBefore/2)
+	if err := replica.zones.UpdateZones(context.Background(), func(*[]zonemodel.Zone) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(replica.zones.Current().Zones[0].Records, copied.Records) {
+		t.Fatal("a replica re-signed the primary's zone")
+	}
+	if due, err := replica.signer.ZonesNeedingRefresh(context.Background(), replica.zones.Current().Zones); err != nil {
+		t.Fatal(err)
+	} else if len(due) == 0 {
+		t.Fatal("setup: the signatures should be due for a refresh by now")
+	}
+
+	// Promoted, it re-signs with the keys it already has, which the
+	// parent's DS names.
+	replica.signer.leading = func() bool { return true }
 	if err := replica.zones.UpdateZones(context.Background(), func(*[]zonemodel.Zone) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	resigned := replica.zones.Current().Zones[0]
 	if reflect.DeepEqual(resigned.Records, copied.Records) || !slices.Equal(managedDNSKEYs(resigned), managedDNSKEYs(signed)) {
-		t.Fatal("replica did not re-sign expiring signatures with the primary's keys")
+		t.Fatal("a promoted replica did not re-sign with the primary's keys")
 	}
+	verifySignedTestZone(t, resigned)
 }
 
 // A replica with no key state serves what the primary signed as it came, or
@@ -199,5 +217,60 @@ func TestZoneRefresherRunsOnlyWhileLeading(t *testing.T) {
 	refresher.step(context.Background(), started.Add(60*time.Second))
 	if len(refresher.Status()) != 1 {
 		t.Fatal("a promoted node did not start tracking its secondary zone")
+	}
+}
+
+// The hourly refresher does nothing on a replica, however close the
+// signatures are to expiring: no re-sign, no serial bump, no NOTIFY.
+func TestDNSSECRefresherSkipsReplicas(t *testing.T) {
+	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
+	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
+	replica := newDNSSECClusterNode(t, false, &now)
+	primary.syncTo(t, replica)
+	before := replica.zones.Current()
+
+	now = now.Add(dnssecSignatureLifetime - time.Hour)
+	notifier := &recordingNotifier{}
+	refreshDNSSECZones(context.Background(), replica.zones, replica.signer, notifier, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if after, notified := replica.zones.Current(), notifier.reset(); after.Revision != before.Revision || len(notified) != 0 {
+		t.Fatalf("refresher on a replica: revision %d -> %d, notified %v", before.Revision, after.Revision, notified)
+	}
+
+	// On the primary the same refresher re-signs and notifies.
+	refreshDNSSECZones(context.Background(), primary.zones, primary.signer, notifier, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if notified := notifier.reset(); len(notified) != 1 {
+		t.Fatalf("refresher on the primary notified %v; want one NOTIFY", notified)
+	}
+}
+
+// A replica warns when the primary's signatures near expiry without fresh
+// ones arriving, and says so again once they lapse.
+func TestReplicaWarnsBeforeThePrimarysSignaturesExpire(t *testing.T) {
+	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
+	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
+	replica := newDNSSECClusterNode(t, false, &now)
+	primary.syncTo(t, replica)
+	source := dnssecReplicaAlertSource{
+		node:  func() alertNode { return alertNode{ID: "node-2", Name: "ns2", Clustered: true} },
+		zones: func() []zonemodel.Zone { return replica.zones.Current().Zones },
+	}
+	zone := replica.zones.Current().Zones[0]
+	expires, signed := earliestSignatureExpiry(zone)
+	if !signed {
+		t.Fatal("setup: the replicated zone has no signatures")
+	}
+
+	if found, _ := source.Alerts(context.Background(), now); len(found) != 0 {
+		t.Fatalf("fresh signatures alerted: %+v", found)
+	}
+	// The primary would have re-signed at two days out; half a day past that
+	// with nothing new is worth a warning.
+	found, _ := source.Alerts(context.Background(), expires.Add(-dnssecReplicaWarning+time.Minute))
+	if len(found) != 1 || found[0].Kind != "cluster.dnssec-expiring" || found[0].Subject != zone.Name || !found[0].Problem {
+		t.Fatalf("near expiry = %+v", found)
+	}
+	expired, _ := source.Alerts(context.Background(), expires.Add(time.Hour))
+	if len(expired) != 1 || expired[0].ID != found[0].ID || expired[0].Headline != zone.Name+" signatures expired" {
+		t.Fatalf("after expiry = %+v", expired)
 	}
 }
