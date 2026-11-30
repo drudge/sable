@@ -262,7 +262,7 @@ func TestPasskeyCeremonyBindingAndExpiry(t *testing.T) {
 		{"wrong origin", "register", "session", "https://other.example"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			id, err := server.passkeyCeremonies.issue(passkeyCeremony{Purpose: "register", SessionHash: "session", Origin: testPasskeyOrigin})
+			id, err := server.passkeyCeremonies.issue("192.0.2.1", passkeyCeremony{Purpose: "register", SessionHash: "session", Origin: testPasskeyOrigin})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -277,8 +277,8 @@ func TestPasskeyCeremonyBindingAndExpiry(t *testing.T) {
 			}
 		})
 	}
-	id, _ := server.passkeyCeremonies.issue(passkeyCeremony{})
-	server.passkeyCeremonies.entries[id] = passkeyCeremony{}
+	id, _ := server.passkeyCeremonies.issue("192.0.2.1", passkeyCeremony{})
+	server.passkeyCeremonies.ceremonies().now = func() time.Time { return time.Now().Add(passkeyCeremonyTTL) }
 	if _, ok := server.passkeyCeremonies.consume(id); ok {
 		t.Fatal("accepted expired ceremony")
 	}
@@ -352,5 +352,24 @@ func TestPasskeysDisabledBlocksCeremoniesAndHidesLogin(t *testing.T) {
 	}
 	if strings.Contains(rendered.String(), `data-passkey-action="login"`) || !strings.Contains(rendered.String(), "/auth/oidc/start") {
 		t.Fatal("passkey toggle changed OIDC or left passkey login visible")
+	}
+}
+
+// One client starting ceremonies in a loop used to fill the shared table and
+// refuse everyone's passkey sign-in. Now it only pushes out its own.
+func TestPasskeyCeremoniesCapEachClient(t *testing.T) {
+	t.Parallel()
+	var store passkeyCeremonyStore
+	for range maxPasskeyCeremonies + 1 {
+		if _, err := store.issue("192.0.2.66", passkeyCeremony{Purpose: "login"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := store.issue("192.0.2.7", passkeyCeremony{Purpose: "login"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.consume(id); !ok {
+		t.Fatal("another client's ceremony was lost to the flood")
 	}
 }

@@ -3,8 +3,6 @@ package web
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -39,7 +37,15 @@ func (server *Server) passkeyAuth() PasskeyAuthenticator {
 const passkeyLoginBegin = "/auth/passkey/login/begin"
 const passkeyLoginFinish = "/auth/passkey/login/finish"
 const passkeyCeremonyTTL = 5 * time.Minute
-const maxPasskeyCeremonies = 2048
+
+// maxPasskeyCeremonies is the most passkey ceremonies held at once, and
+// maxPasskeyCeremoniesPerClient the most for one client address. A full
+// client loses its own oldest, so one client starting ceremonies in a loop
+// can't refuse everyone else's.
+const (
+	maxPasskeyCeremonies          = 2048
+	maxPasskeyCeremoniesPerClient = 32
+)
 
 type passkeyCeremony struct {
 	Session     webauthn.SessionData
@@ -48,42 +54,28 @@ type passkeyCeremony struct {
 	Name        string
 	Purpose     string
 	SessionHash string
-	Expires     time.Time
-}
-type passkeyCeremonyStore struct {
-	mu      sync.Mutex
-	entries map[string]passkeyCeremony
 }
 
-func (store *passkeyCeremonyStore) issue(ceremony passkeyCeremony) (string, error) {
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
-		return "", err
-	}
-	id := base64.RawURLEncoding.EncodeToString(token)
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.entries == nil {
-		store.entries = make(map[string]passkeyCeremony)
-	}
-	for key, entry := range store.entries {
-		if !time.Now().Before(entry.Expires) {
-			delete(store.entries, key)
-		}
-	}
-	if len(store.entries) >= maxPasskeyCeremonies {
-		return "", auth.ErrRateLimited
-	}
-	ceremony.Expires = time.Now().Add(passkeyCeremonyTTL)
-	store.entries[id] = ceremony
-	return id, nil
+// passkeyCeremonyStore holds the passkey ceremonies that have begun and not
+// yet finished. Its zero value is ready to use.
+type passkeyCeremonyStore struct {
+	once   sync.Once
+	stored *oneTimeStore[passkeyCeremony]
 }
+
+func (store *passkeyCeremonyStore) ceremonies() *oneTimeStore[passkeyCeremony] {
+	store.once.Do(func() {
+		store.stored = newOneTimeStore[passkeyCeremony](passkeyCeremonyTTL, maxPasskeyCeremonies, maxPasskeyCeremoniesPerClient)
+	})
+	return store.stored
+}
+
+func (store *passkeyCeremonyStore) issue(client string, ceremony passkeyCeremony) (string, error) {
+	return store.ceremonies().issue(client, ceremony)
+}
+
 func (store *passkeyCeremonyStore) consume(id string) (passkeyCeremony, bool) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	entry, ok := store.entries[id]
-	delete(store.entries, id)
-	return entry, ok && time.Now().Before(entry.Expires)
+	return store.ceremonies().consume(id)
 }
 
 func (server *Server) passkeyRelyingParty(request *http.Request) (*webauthn.WebAuthn, string, error) {
@@ -163,7 +155,7 @@ func (server *Server) beginPasskeyRegistration(writer http.ResponseWriter, reque
 }
 
 func (server *Server) issuePasskeyCeremony(writer http.ResponseWriter, request *http.Request, ceremony passkeyCeremony, options any) {
-	id, err := server.passkeyCeremonies.issue(ceremony)
+	id, err := server.passkeyCeremonies.issue(requestClientIP(request), ceremony)
 	if err != nil {
 		passkeyError(writer, http.StatusTooManyRequests, "Too many passkey requests. Try again later.")
 		return
