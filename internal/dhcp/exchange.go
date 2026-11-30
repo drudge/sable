@@ -175,9 +175,10 @@ func (exchange *exchange) answerDecline() Result {
 	// Only a lease the client holds right now, in the scope it is asking on:
 	// a released or expired one, or one from another link, is not an address
 	// it just found in use, and declining it would take a free address out of
-	// the pool for nothing.
+	// the pool for nothing. An expired lease keeps its active state until the
+	// address is reused, so its expiry is checked too.
 	if !found || lease == nil || !exchange.owns(lease) || lease.NodeID != exchange.engine.node ||
-		lease.State != LeaseActive || lease.ScopeID != exchange.scope.id {
+		lease.State != LeaseActive || !lease.holds(exchange.now) || lease.ScopeID != exchange.scope.id {
 		return Result{Drop: "decline for an address the client doesn't hold"}
 	}
 	declined := exchange.engine.decline(exchange.now, exchange.scope, address, exchange.ref.key)
