@@ -34,10 +34,11 @@ type dnssecVault interface {
 type dnssecSigner struct {
 	vault dnssecVault
 	now   func() time.Time
-	// leading reports whether this node may create keys and move them
-	// through their lifecycle. In a cluster only the primary may: replicas
-	// sign with the key state it replicates, so every node publishes the
-	// same DNSKEY set and matches the parent's DS. Nil means always.
+	// leading reports whether this node signs zones and creates and advances
+	// their keys. In a cluster only the primary does: replicas serve the
+	// signed records it replicates, so every node publishes the same records
+	// and SOA serial, and the keys replicate too so a promoted replica signs
+	// with the DNSKEYs the parent's DS already names. Nil means always.
 	leading func() bool
 	logger  *slog.Logger
 	mu      sync.Mutex
@@ -93,6 +94,13 @@ func (signer *dnssecSigner) Rotate(ctx context.Context, zone *zonemodel.Zone) er
 }
 
 func (signer *dnssecSigner) signZone(ctx context.Context, zone *zonemodel.Zone, _ bool) error {
+	if !signer.managesKeys() {
+		// A replica re-signing on its own clock would bump the SOA serial
+		// and send NOTIFY for records the primary never published. It
+		// serves what the primary signed; the replica alert source warns if
+		// those signatures near expiry because the primary has gone quiet.
+		return nil
+	}
 	base := removeManagedDNSSECRecords(zone.Records)
 	for _, record := range base {
 		if !record.ExpiresAt.IsZero() {

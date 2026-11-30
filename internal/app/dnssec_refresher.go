@@ -42,6 +42,10 @@ func refreshDNSSECZones(
 	notifier zoneNotifier,
 	logger *slog.Logger,
 ) {
+	if !signer.managesKeys() {
+		// Replicas serve the primary's signatures and never re-sign.
+		return
+	}
 	zones, err := signer.ZonesNeedingRefresh(ctx, manager.Current().Zones)
 	if err != nil {
 		logger.Error("inspect DNSSEC refresh schedule", "error", err)
