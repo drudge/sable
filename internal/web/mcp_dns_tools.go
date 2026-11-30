@@ -314,14 +314,15 @@ func (server *Server) servingZone(request *http.Request, domain string) string {
 }
 
 // answeringZone finds the enabled zone that answers domain itself: the most
-// specific primary, secondary or alias zone that holds it. Forwarder and stub
-// zones send queries on, so they never answer from records of their own.
+// specific primary, secondary, alias or forwarder zone that holds it. A
+// forwarder zone answers from its own override records before it forwards.
+// Stub zones only send queries on.
 func (server *Server) answeringZone(domain string) (zonemodel.Zone, bool) {
 	var best zonemodel.Zone
 	found := false
 	for _, current := range server.zones.Current().Zones {
 		if current.Disabled || (found && len(current.Name) <= len(best.Name)) ||
-			(current.Type != "primary" && current.Type != "secondary" && current.Type != "alias") {
+			(current.Type != "primary" && current.Type != "secondary" && current.Type != "alias" && current.Type != "forwarder") {
 			continue
 		}
 		if domain != current.Name && !strings.HasSuffix(domain, "."+current.Name) {

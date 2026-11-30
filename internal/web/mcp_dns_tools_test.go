@@ -160,3 +160,16 @@ func TestMCPDomainRules(t *testing.T) {
 		t.Fatalf("replica check failed: %s", failure)
 	}
 }
+
+// Gemini's third review: a forwarder zone answers from its own override
+// records before it forwards, but lookup's zone check skipped forwarder
+// zones, so a token scoped to another zone read those records.
+func TestMCPLookupHoldsForwarderZonesToTheirScope(t *testing.T) {
+	t.Parallel()
+	server, configuration := newMCPTestServer(t)
+	forwarder := mcpTestZone("zone-forwarder", "corp.test", "forwarder")
+	configuration.zoneSnapshot.Zones = append(configuration.zoneSnapshot.Zones, forwarder)
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "www.corp.test"}); !strings.Contains(failure, "cannot read") {
+		t.Fatalf("scoped lookup in another forwarder zone = %q, want refused", failure)
+	}
+}
