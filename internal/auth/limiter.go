@@ -80,13 +80,23 @@ func (limiter *loginLimiter) refuse(key string, now time.Time) bool {
 	return true
 }
 
+// evictOldest drops the oldest window that hasn't reached the limit. A
+// locked-out window goes only when every window is locked out: dropping one
+// first would let whoever is locked out fill the table with made-up keys and
+// free themselves.
 func (limiter *loginLimiter) evictOldest() {
-	var oldestKey string
-	var oldest time.Time
+	var oldestKey, oldestOpenKey string
+	var oldest, oldestOpen time.Time
 	for key, attempt := range limiter.attempts {
 		if oldestKey == "" || attempt.started.Before(oldest) {
 			oldestKey, oldest = key, attempt.started
 		}
+		if attempt.count < limiter.limit && (oldestOpenKey == "" || attempt.started.Before(oldestOpen)) {
+			oldestOpenKey, oldestOpen = key, attempt.started
+		}
+	}
+	if oldestOpenKey != "" {
+		oldestKey = oldestOpenKey
 	}
 	delete(limiter.attempts, oldestKey)
 }
