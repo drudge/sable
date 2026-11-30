@@ -662,9 +662,10 @@ func (service *Service) Remove(_ context.Context, nodeID string) error {
 	candidate.Generation++
 	candidate.UpdatedAt = service.clock()
 	candidate.Nodes = slices.DeleteFunc(candidate.Nodes, func(node member) bool { return node.ID == nodeID })
-	// The removed node knows the status key, so replace it. Members get the
-	// new one in their next sync response; see retiredStatusKeyGrace for the
-	// ones that still sign with it.
+	// The removed node knows the status key, so replace it. Members with a
+	// signing key get the new one in their next sync response. One without
+	// (a release before signing keys) can't prove itself apart from the
+	// removed node any more, so it has to join again.
 	statusKey, err := newStatusKey()
 	if err != nil {
 		return fmt.Errorf("generate cluster status key: %w", err)
@@ -678,6 +679,12 @@ func (service *Service) Remove(_ context.Context, nodeID string) error {
 		return err
 	}
 	service.manifest = candidate
+	for _, node := range candidate.Nodes {
+		if node.SigningKey == "" && node.ID != service.nodeID && service.logger != nil {
+			service.logger.Warn("cluster member has no signing key and must join the cluster again after this removal",
+				"node_id", node.ID, "node_name", node.Name)
+		}
+	}
 	delete(service.telemetry, nodeID)
 	delete(service.reportedAlerts, nodeID)
 	delete(service.reportedLookups, nodeID)

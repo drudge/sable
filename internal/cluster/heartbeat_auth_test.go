@@ -112,8 +112,7 @@ func TestRemovedNodeCannotClaimATerm(t *testing.T) {
 
 // A member from a release before signing keys proves itself with the status
 // key until it first offers a key, which is then the only thing that speaks
-// for it. After a removal it may use the replaced status key for a short
-// grace only.
+// for it.
 func TestLegacyMemberKeyIsRecordedThenRequired(t *testing.T) {
 	primary, replica := joinedClusterServices(t)
 	clearMemberSigningKey(t, primary, replica.nodeID)
@@ -139,7 +138,9 @@ func TestLegacyMemberKeyIsRecordedThenRequired(t *testing.T) {
 	}
 }
 
-func TestRetiredStatusKeyGraceForLegacyMembers(t *testing.T) {
+// A status key a removal replaced proves nothing, even for a member without
+// a signing key: the removed node knows it too.
+func TestRetiredStatusKeyIsRefusedForLegacyMembers(t *testing.T) {
 	primary, kept, removed := threeNodeCluster(t)
 	clearMemberSigningKey(t, primary, kept.nodeID)
 	oldStatusKey := primary.manifest.StatusKey
@@ -147,21 +148,22 @@ func TestRetiredStatusKeyGraceForLegacyMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	heartbeat := heartbeatFrom(kept, primary)
-	if _, err := primary.SynchronizeWithProof(context.Background(), heartbeat, HeartbeatProof{HMAC: heartbeatSignature(oldStatusKey, heartbeat)}); err != nil {
-		t.Fatalf("legacy member refused inside the grace: %v", err)
+	if _, err := primary.SynchronizeWithProof(context.Background(), heartbeat, HeartbeatProof{HMAC: heartbeatSignature(oldStatusKey, heartbeat)}); !errors.Is(err, errRetiredStatusKey) {
+		t.Fatalf("retired status key: err = %v; want errRetiredStatusKey", err)
 	}
-	primary.manifest.RetiredStatusKeys[len(primary.manifest.RetiredStatusKeys)-1].RetiredAt = time.Now().Add(-retiredStatusKeyGrace - time.Second)
-	late := heartbeatFrom(kept, primary)
-	if _, err := primary.SynchronizeWithProof(context.Background(), late, HeartbeatProof{HMAC: heartbeatSignature(oldStatusKey, late)}); err == nil {
-		t.Fatal("retired status key accepted after the grace")
+	// The removed node signing as itself is told it was removed.
+	own := heartbeatFrom(removed, primary)
+	if _, err := primary.SynchronizeWithProof(context.Background(), own, HeartbeatProof{HMAC: heartbeatSignature(oldStatusKey, own)}); !errors.Is(err, ErrNodeRemoved) {
+		t.Fatalf("removed node: err = %v; want ErrNodeRemoved", err)
 	}
 }
 
-// A retired status key still lets an unkeyed member through for the grace,
-// but the removed node knows that key too. Pinning a signing key on its word
-// would give it that member's name for good, so only the current status key
-// may introduce one.
-func TestRetiredStatusKeyCannotPinASigningKey(t *testing.T) {
+// Gemini's third review: the removed node claims an unkeyed member's name
+// with the retired status key. #705 stopped that heartbeat pinning a key, but
+// it was still accepted, so the response handed over the new status key and
+// the state, and a second heartbeat signed with that key pinned the removed
+// node's own signing key to the member for good.
+func TestRemovedNodeCannotTakeOverAnUnkeyedMember(t *testing.T) {
 	primary, kept, removed := threeNodeCluster(t)
 	clearMemberSigningKey(t, primary, kept.nodeID)
 	oldStatusKey := primary.manifest.StatusKey
@@ -169,19 +171,18 @@ func TestRetiredStatusKeyCannotPinASigningKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	forged := heartbeatFrom(kept, primary)
-	_, _ = primary.SynchronizeWithProof(context.Background(), forged, signedProof(removed, oldStatusKey, forged))
+	response, err := primary.SynchronizeWithProof(context.Background(), forged, signedProof(removed, oldStatusKey, forged))
+	if response.StatusKey != "" {
+		// The second request, signed with the key the first one learned.
+		second := heartbeatFrom(kept, primary)
+		second.SentAt = second.SentAt.Add(time.Millisecond)
+		_, _ = primary.SynchronizeWithProof(context.Background(), second, signedProof(removed, response.StatusKey, second))
+	}
+	if err == nil || response.StatusKey != "" {
+		t.Error("the removed node's heartbeat in a remaining member's name was answered with the new status key")
+	}
 	if entry, _ := manifestMember(primary.manifest, kept.nodeID); entry.SigningKey != "" {
 		t.Fatalf("the removed node pinned its key %q to a remaining member", entry.SigningKey)
-	}
-	// The real member learns the new status key on its next sync, and the
-	// one after records its own key.
-	for range 2 {
-		if err := kept.syncFromPrimary(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if entry, _ := manifestMember(primary.manifest, kept.nodeID); entry.SigningKey != kept.signingPublic {
-		t.Fatalf("recorded key = %q; want the member's own %q", entry.SigningKey, kept.signingPublic)
 	}
 }
 
