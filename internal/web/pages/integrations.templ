@@ -1938,8 +1938,8 @@ templ SSOWizardReviewStep(wizard SSOWizardView) {
 			@Icon("alert-triangle")
 			<div>
 				<strong>{ ssoStrandedLinksTitle(wizard.StrandedLinks) }</strong>
-				<span>Sable only accepts a sign-in from the issuer an account was linked with. Keep the links if this is the same provider at a new address. Clear the box if it is a different provider; those accounts then need another way in until someone links them again.</span>
-				<label class="checkbox"><input type="checkbox" name="sso_keep_links" value="true" checked/><span>Keep their sign-ins with this provider</span></label>
+				<span>Sable only accepts a sign-in from the issuer an account was linked with. Tick the box only if this is the same provider at a new address. Left clear, as it should be for a different provider, those accounts need another way in until someone links them again.</span>
+				<label class="checkbox"><input type="checkbox" name="sso_keep_links" value="true"/><span>Keep their sign-ins with this provider</span></label>
 			</div>
 		</div>
 	}
