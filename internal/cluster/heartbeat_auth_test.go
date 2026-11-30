@@ -157,6 +157,34 @@ func TestRetiredStatusKeyGraceForLegacyMembers(t *testing.T) {
 	}
 }
 
+// A retired status key still lets an unkeyed member through for the grace,
+// but the removed node knows that key too. Pinning a signing key on its word
+// would give it that member's name for good, so only the current status key
+// may introduce one.
+func TestRetiredStatusKeyCannotPinASigningKey(t *testing.T) {
+	primary, kept, removed := threeNodeCluster(t)
+	clearMemberSigningKey(t, primary, kept.nodeID)
+	oldStatusKey := primary.manifest.StatusKey
+	if err := primary.Remove(context.Background(), removed.nodeID); err != nil {
+		t.Fatal(err)
+	}
+	forged := heartbeatFrom(kept, primary)
+	_, _ = primary.SynchronizeWithProof(context.Background(), forged, signedProof(removed, oldStatusKey, forged))
+	if entry, _ := manifestMember(primary.manifest, kept.nodeID); entry.SigningKey != "" {
+		t.Fatalf("the removed node pinned its key %q to a remaining member", entry.SigningKey)
+	}
+	// The real member learns the new status key on its next sync, and the
+	// one after records its own key.
+	for range 2 {
+		if err := kept.syncFromPrimary(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entry, _ := manifestMember(primary.manifest, kept.nodeID); entry.SigningKey != kept.signingPublic {
+		t.Fatalf("recorded key = %q; want the member's own %q", entry.SigningKey, kept.signingPublic)
+	}
+}
+
 func clearMemberSigningKey(t *testing.T, service *Service, nodeID string) {
 	t.Helper()
 	for index := range service.manifest.Nodes {
@@ -248,7 +276,7 @@ func TestLegacyPlaintextSnapshotIsResealed(t *testing.T) {
 func TestSigningKeyIsSealedAndStable(t *testing.T) {
 	directory := t.TempDir()
 	sealer := newTestSealer(t)
-	first, err := loadOrCreateSigningKey(directory, sealer)
+	first, err := loadOrCreateSigningKey(directory, sealer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,8 +284,48 @@ func TestSigningKeyIsSealedAndStable(t *testing.T) {
 	if !bytes.HasPrefix(stored, sealedMagic) || bytes.Contains(stored, first.Seed()) {
 		t.Fatal("signing key is stored in the clear")
 	}
-	second, err := loadOrCreateSigningKey(directory, sealer)
+	second, err := loadOrCreateSigningKey(directory, sealer, nil)
 	if err != nil || !first.Equal(second) {
 		t.Fatalf("signing key changed across restarts: %v", err)
+	}
+}
+
+// A restore from a host with another vault key brings back a signing key and
+// snapshot this node cannot open. Startup used to fail in cluster.New; now the
+// key is set aside and replaced, and the snapshot is written again.
+func TestUnreadableSealedFilesDoNotStopStartup(t *testing.T) {
+	directory := t.TempDir()
+	original, other := newTestSealer(t), newTestSealer(t)
+	first, err := loadOrCreateSigningKey(directory, original, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := loadOrCreateSigningKey(directory, other, nil)
+	if err != nil {
+		t.Fatalf("an unreadable signing key stopped startup: %v", err)
+	}
+	if replaced.Equal(first) {
+		t.Fatal("the unreadable key came back unchanged")
+	}
+	if _, err := os.Stat(filepath.Join(directory, signingKeyFileName+".unreadable")); err != nil {
+		t.Fatalf("the unreadable key was not set aside: %v", err)
+	}
+	if again, err := loadOrCreateSigningKey(directory, other, nil); err != nil || !again.Equal(replaced) {
+		t.Fatalf("the new key did not stick: %v", err)
+	}
+
+	contents := []byte(`{"secret":"x"}`)
+	digest := stateDigest(contents)
+	if err := writeStateSnapshot(directory, digest, contents, original); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readStateSnapshot(directory, digest, other); err == nil {
+		t.Fatal("setup: the snapshot opened under another key")
+	}
+	if err := writeStateSnapshot(directory, digest, contents, other); err != nil {
+		t.Fatalf("writing the same state over an unreadable snapshot = %v", err)
+	}
+	if read, err := readStateSnapshot(directory, digest, other); err != nil || !bytes.Equal(read, contents) {
+		t.Fatalf("rewritten snapshot = %q, %v", read, err)
 	}
 }

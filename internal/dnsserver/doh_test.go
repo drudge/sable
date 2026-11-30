@@ -127,3 +127,27 @@ func dohPOSTRequest(wire []byte) *http.Request {
 	request.Header.Set("Content-Type", dohContentType)
 	return request
 }
+
+// The handler hands the response to the query log before DoH works out its
+// Cache-Control, so working it out must not touch the message: a negative
+// answer's TTLs used to be rewritten while the log could be reading them.
+func TestDoHCacheControlLeavesTheResponseAlone(t *testing.T) {
+	t.Parallel()
+	response := new(dns.Msg)
+	response.SetQuestion("missing.example.com.", dns.TypeA)
+	response.Rcode = dns.RcodeNameError
+	response.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: "missing.example.com.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 3600}, Target: "gone.example.com."}}
+	response.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 3600},
+		Ns: "ns.example.com.", Mbox: "hostmaster.example.com.", Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: 60}}
+	writer := newDoHResponseWriter(httptest.NewRequest(http.MethodPost, "https://dns.example.test/dns-query", nil))
+	if err := writer.WriteMsg(response); err != nil {
+		t.Fatal(err)
+	}
+	if control := writer.httpCacheControl(); control != "private, max-age=60" {
+		t.Fatalf("Cache-Control = %q, want the SOA minimum", control)
+	}
+	if response.Answer[0].Header().Ttl != 3600 || response.Ns[0].Header().Ttl != 3600 {
+		t.Fatalf("TTLs = %d/%d; working out Cache-Control rewrote the logged message",
+			response.Answer[0].Header().Ttl, response.Ns[0].Header().Ttl)
+	}
+}

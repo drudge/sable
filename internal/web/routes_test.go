@@ -160,3 +160,15 @@ func TestMCPToolWithoutItsGrantIsRefusedBeforeItRuns(t *testing.T) {
 		t.Fatalf("scoped reader was refused: %s", failure)
 	}
 }
+
+// The DNS client sends queries from this host to whatever server the form
+// names, so an account that cannot read zones cannot use it.
+func TestDNSClientNeedsZonesRead(t *testing.T) {
+	t.Parallel()
+	for _, pattern := range []string{"GET /dns-client", "POST /ui/query"} {
+		current, found := routesByPattern[pattern]
+		if !found || current.signedIn || current.perm != auth.PermissionZonesRead {
+			t.Errorf("%s: found %v, signedIn %v, perm %q; want zones.read", pattern, found, current.signedIn, current.perm)
+		}
+	}
+}

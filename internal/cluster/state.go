@@ -124,6 +124,15 @@ func (service *Service) refreshPrimaryStateLeader(ctx context.Context) error {
 	// node blocked from its own control plane.
 	roleChanged := memberIndex >= 0 && service.manifest.Nodes[memberIndex].Role != RolePrimary
 	stateChanged := digest != "" && service.manifest.StateDigest != digest
+	if service.snapshotUnreadable && digest != "" && !stateChanged {
+		// Startup could not open the snapshot this primary serves, so
+		// members could not sync. Writing the same state again seals it
+		// under this node's own key.
+		if err := writeStateSnapshot(service.directory, digest, contents, service.sealer); err != nil {
+			return err
+		}
+		service.snapshotUnreadable = false
+	}
 	if !identityChanged && !stateChanged && !roleChanged {
 		return nil
 	}
@@ -218,11 +227,11 @@ func writeStateSnapshot(directory, digest string, contents []byte, sealer Sealer
 	}
 	path := stateSnapshotPath(directory, digest)
 	if existing, err := os.ReadFile(path); err == nil {
+		// A file this node cannot open, such as one sealed under another
+		// vault key that a restore brought back, is replaced: contents
+		// already match the digest, which is all the file has to prove.
 		plaintext, legacy, openErr := openFile(sealer, stateSnapshotLabel(digest), existing)
-		if openErr != nil || stateDigest(plaintext) != digest {
-			return errors.New("stored cluster state snapshot is corrupt")
-		}
-		if !legacy {
+		if openErr == nil && !legacy && stateDigest(plaintext) == digest {
 			return nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {

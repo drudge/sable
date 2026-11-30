@@ -44,6 +44,22 @@ type Query struct {
 	AtLeast bool
 	Since   time.Time
 	Until   time.Time
+	// OldestFirst reads forward from After instead of by page, and skips the
+	// count. An export walks the whole history this way: an offset into a
+	// log that keeps growing at the front would shift under it, repeating or
+	// skipping entries, and every deeper page would cost more than the last.
+	// Page, TotalEntries and TotalPages are left zero.
+	OldestFirst bool
+	// After is the last entry the previous OldestFirst read returned. The
+	// zero value starts from the oldest entry.
+	After Cursor
+}
+
+// Cursor marks a position in the persisted history by an entry's time and ID,
+// which together order it.
+type Cursor struct {
+	OccurredAt time.Time
+	ID         uint64
 }
 
 type Page struct {

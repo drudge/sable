@@ -8,7 +8,7 @@ import (
 func TestCommandPaletteExposesKeyboardCombobox(t *testing.T) {
 	t.Parallel()
 
-	page := renderComponent(t, AppDocument(DashboardView{}, "Dashboard", "dashboard", Empty()))
+	page := renderComponent(t, AppDocument(DashboardView{CanZones: true}, "Dashboard", "dashboard", Empty()))
 	for _, expected := range []string{
 		`id="command-palette"`, `data-command-palette`, `aria-labelledby="command-palette-title"`,
 		`id="command-palette-input"`, `role="combobox"`, `aria-autocomplete="list"`,

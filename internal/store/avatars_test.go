@@ -55,7 +55,7 @@ func TestSavingAnAvatarPublishesItsTagToTheSession(t *testing.T) {
 		t.Fatalf("save avatar: %v", err)
 	}
 
-	linked, err := store.UserByIdentity(ctx, "pocket-id", "subject-1")
+	linked, err := store.UserByIdentity(ctx, "pocket-id", "https://id.example.com", "subject-1")
 	if err != nil {
 		t.Fatalf("look up by identity: %v", err)
 	}

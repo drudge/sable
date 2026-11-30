@@ -122,3 +122,19 @@ func TestReview618OwnershipGoesThroughOwns(t *testing.T) {
 		}
 	}
 }
+
+// A client that already released its address has nothing to decline, so a
+// late or replayed DECLINE leaves the address free.
+func TestDeclineNeedsAnActiveLease(t *testing.T) {
+	engine := newTestEngine(t, nil)
+	bound := bind(t, engine, testMAC)
+	release := clientPacket(Release, testMAC, ourServerID())
+	release.CIAddr = bound
+	if answer := engine.Handle(testNow, release, testLink); len(answer.Save) != 1 || answer.Save[0].State != LeaseReleased {
+		t.Fatalf("release = %+v", answer)
+	}
+	decline := clientPacket(Decline, testMAC, ourServerID(), addrOption(optionRequestedIP, bound.String()))
+	if answer := engine.Handle(testNow.Add(time.Minute), decline, testLink); len(answer.Save) != 0 {
+		t.Fatalf("decline of a released lease saved %+v; want it dropped", answer.Save)
+	}
+}

@@ -68,7 +68,7 @@ type Request struct {
 // no network calls, so a provider whose issuer is temporarily unreachable
 // still lets Sable start.
 func New(config Config) (*Provider, error) {
-	config.Issuer = normalizeIssuer(config.Issuer)
+	config.Issuer = NormalizeIssuer(config.Issuer)
 	if config.Issuer == "" {
 		return nil, fmt.Errorf("oidc: issuer is required")
 	}
