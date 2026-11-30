@@ -2816,3 +2816,44 @@ func TestAuthoritativeWildcardStopsAtTheClosestEncloser(t *testing.T) {
 		}
 	}
 }
+
+// RFC 6891 section 7: an EDNS query gets an OPT record back, with the DO bit
+// it asked with (RFC 3225), and a plain query gets none. Authoritative answers
+// used to leave it off, so validating resolvers marked the server EDNS-lame.
+func TestAnswersEchoTheQuerysEDNS(t *testing.T) {
+	t.Parallel()
+	configuration := testRuntimeConfig()
+	configuration.Zones = []AuthoritativeZone{{
+		Name: "example.test",
+		Records: []ZoneRecord{
+			{Name: "@", Type: "SOA", TTL: 300, Value: "ns1.example.test. hostmaster.example.test. 2026080801 3600 600 1209600 300"},
+			{Name: "@", Type: "NS", TTL: 300, Value: "ns1.example.test."},
+			{Name: "www", Type: "A", TTL: 120, Value: "192.0.2.30"},
+		},
+	}}
+	runtime, err := Compile(configuration)
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	handler := NewHandler(runtime)
+	for _, name := range []string{"www.example.test.", "missing.example.test."} {
+		plain := new(dns.Msg)
+		plain.SetQuestion(name, dns.TypeA)
+		answered := new(responseCapture)
+		handler.ServeDNS(answered, plain)
+		if answered.message == nil || answered.message.IsEdns0() != nil {
+			t.Fatalf("%s without EDNS = %v, want no OPT", name, answered.message)
+		}
+		for _, do := range []bool{false, true} {
+			request := new(dns.Msg)
+			request.SetQuestion(name, dns.TypeA)
+			request.SetEdns0(4096, do)
+			answered := new(responseCapture)
+			handler.ServeDNS(answered, request)
+			option := answered.message.IsEdns0()
+			if option == nil || option.Do() != do {
+				t.Fatalf("%s with EDNS (DO=%v): OPT = %v", name, do, option)
+			}
+		}
+	}
+}

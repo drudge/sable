@@ -811,3 +811,40 @@ func TestSignedAliasChainEndingInNoDataCarriesItsProof(t *testing.T) {
 		}
 	}
 }
+
+// A chased alias hop answered from a wildcard is signed by the wildcard's
+// RRSIG, which has to be served under the hop's own name. Renaming it to the
+// question's name left the hop's RRset unsigned and the signature dangling.
+func TestSignedAliasChainThroughAWildcardSignsTheHop(t *testing.T) {
+	t.Parallel()
+	configuration := dnssecTestConfiguration{Config: config.Defaults()}
+	zone := dnssecTestZone("ed25519")
+	zone.Records = append(zone.Records, zonemodel.Record{Name: "wildalias", Type: "CNAME", TTL: 300, Value: "host.wild.example.test."})
+	configuration.Zones = []zonemodel.Zone{zone}
+	signer := newDNSSECSigner(memoryDNSSECVault{})
+	signer.now = func() time.Time { return time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC) }
+	if err := signer.Prepare(context.Background(), &configuration.Zones); err != nil {
+		t.Fatal(err)
+	}
+	key := verifySignedTestZone(t, configuration.Zones[0])
+	runtime, err := compileRuntime(configuration.Config, configuration.Zones, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := new(dns.Msg)
+	request.SetQuestion("wildalias.example.test.", dns.TypeA)
+	request.SetEdns0(1232, true)
+	response := serveDNSSECRequest(t, dnsserver.NewHandler(runtime), request)
+	signed := map[string]bool{}
+	for _, record := range response.Answer {
+		if signature, ok := record.(*dns.RRSIG); ok {
+			signed[signingRRSetKey(signature.Hdr.Name, signature.TypeCovered)] = true
+		}
+	}
+	for _, want := range []string{signingRRSetKey("wildalias.example.test.", dns.TypeCNAME), signingRRSetKey("host.wild.example.test.", dns.TypeA)} {
+		if !signed[want] {
+			t.Fatalf("answer has no signature for %s: %v", want, response.Answer)
+		}
+	}
+	verifyResponseSignatures(t, key, response.Answer)
+}

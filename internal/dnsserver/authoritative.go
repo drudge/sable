@@ -162,7 +162,9 @@ func (zone *authoritativeZone) signAnswer(response *dns.Msg, chain cnameChain, q
 		if !signer.signed {
 			continue
 		}
-		response.Answer = append(response.Answer, signer.signaturesFor(owner, answer.Header().Rrtype, queryName, now)...)
+		// A wildcard's RRSIG is served under the name it answered for, which
+		// for a chased hop is the hop's own name, not the question's.
+		response.Answer = append(response.Answer, signer.signaturesFor(owner, answer.Header().Rrtype, owner, now)...)
 	}
 	if wildcardOwner != "" {
 		response.Ns = append(response.Ns, zone.wildcardAnswerProof(queryName, now)...)
