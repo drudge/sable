@@ -157,6 +157,34 @@ func TestRetiredStatusKeyGraceForLegacyMembers(t *testing.T) {
 	}
 }
 
+// A retired status key still lets an unkeyed member through for the grace,
+// but the removed node knows that key too. Pinning a signing key on its word
+// would give it that member's name for good, so only the current status key
+// may introduce one.
+func TestRetiredStatusKeyCannotPinASigningKey(t *testing.T) {
+	primary, kept, removed := threeNodeCluster(t)
+	clearMemberSigningKey(t, primary, kept.nodeID)
+	oldStatusKey := primary.manifest.StatusKey
+	if err := primary.Remove(context.Background(), removed.nodeID); err != nil {
+		t.Fatal(err)
+	}
+	forged := heartbeatFrom(kept, primary)
+	_, _ = primary.SynchronizeWithProof(context.Background(), forged, signedProof(removed, oldStatusKey, forged))
+	if entry, _ := manifestMember(primary.manifest, kept.nodeID); entry.SigningKey != "" {
+		t.Fatalf("the removed node pinned its key %q to a remaining member", entry.SigningKey)
+	}
+	// The real member learns the new status key on its next sync, and the
+	// one after records its own key.
+	for range 2 {
+		if err := kept.syncFromPrimary(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entry, _ := manifestMember(primary.manifest, kept.nodeID); entry.SigningKey != kept.signingPublic {
+		t.Fatalf("recorded key = %q; want the member's own %q", entry.SigningKey, kept.signingPublic)
+	}
+}
+
 func clearMemberSigningKey(t *testing.T, service *Service, nodeID string) {
 	t.Helper()
 	for index := range service.manifest.Nodes {
