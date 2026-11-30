@@ -210,6 +210,12 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 	}
 	stillNews := make(map[string]bool, len(current))
 	var refresh []string
+	// One failure could be the destination being down or this one alert
+	// being refused, say a payload the service rejects. The next alert tells
+	// them apart: if it fails too the round stops there, and if it goes out
+	// the refused one waits for the next round without holding up the rest.
+	var firstErr error
+	failedInARow := 0
 	for _, alert := range current {
 		stillNews[alert.ID] = true
 		if at, found := sent[alert.ID]; found {
@@ -221,10 +227,16 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 		if !alerts.Paused && alerts.Send.Allows(alert.Group, alert.Problem) && destination.Gets(alert.Group) {
 			if _, err := dispatcher.Deliver(ctx, destination, alert); err != nil && !errors.Is(err, ErrNoBrowsers) {
 				dispatcher.fail(destination, err, now)
-				// Leave the rest for the next round: whatever stopped this
-				// one most likely stops them too.
-				return err
+				if firstErr == nil {
+					firstErr = err
+				}
+				failedInARow++
+				if failedInARow >= 2 || ctx.Err() != nil {
+					return firstErr
+				}
+				continue
 			}
+			failedInARow = 0
 			dispatcher.succeed(destination, alert, now)
 		}
 		if err := dispatcher.Sent.MarkAlertsSent(ctx, destination.ID, []string{alert.ID}, now); err != nil {
@@ -237,7 +249,7 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 		}
 	}
 	if !complete {
-		return nil
+		return firstErr
 	}
 	gone := make([]string, 0)
 	for id, at := range sent {
@@ -245,7 +257,10 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 			gone = append(gone, id)
 		}
 	}
-	return dispatcher.Sent.ForgetAlertsSent(ctx, destination.ID, gone)
+	if err := dispatcher.Sent.ForgetAlertsSent(ctx, destination.ID, gone); err != nil {
+		return err
+	}
+	return firstErr
 }
 
 // Deliver sends one alert to one destination whose secrets are filled in.
