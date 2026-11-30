@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/drudge/sable/internal/outbound"
 )
 
 const (
@@ -134,6 +136,9 @@ func New(options Options) (*Client, error) {
 		http: &http.Client{
 			Timeout: timeout,
 			Jar:     jar,
+			// The API key rides in X-API-KEY, which net/http would carry to
+			// whatever host a redirect names.
+			CheckRedirect: outbound.CheckRedirect,
 			Transport: &http.Transport{
 				TLSClientConfig:     tlsConfig,
 				MaxIdleConnsPerHost: 4,

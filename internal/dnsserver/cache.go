@@ -466,11 +466,11 @@ func (cache *ResponseCache) Set(request, response *dns.Msg, dnssecOK bool) bool 
 	}
 	storedResponse := response.Copy()
 	stripHopByHopEDNS(storedResponse)
-	ttl, cacheable := cache.responseTTL(storedResponse)
+	now := cache.now()
+	ttl, cacheable := signedResponseTTL(storedResponse, now, cache.responseTTL)
 	if !cacheable {
 		return false
 	}
-	now := cache.now()
 	entry := &cacheEntry{
 		key:       key,
 		response:  storedResponse,
@@ -806,7 +806,52 @@ func (cache *ResponseCache) responseTTL(response *dns.Msg) (uint32, bool) {
 }
 
 func responseTTL(response *dns.Msg) (uint32, bool) {
-	return (&ResponseCache{}).responseTTL(response)
+	return signedResponseTTL(response, time.Now(), (&ResponseCache{}).responseTTL)
+}
+
+// signedResponseTTL is how long response may be held: what ttl allows, but
+// never past the first of its signatures to expire. A validated answer kept
+// past that would be served with AD set after it stopped being provable, and
+// RFC 4035 section 5.3.3 caps the TTL at the signature's remaining life for
+// that reason. An expired signature means the response isn't kept at all.
+func signedResponseTTL(response *dns.Msg, now time.Time, ttl func(*dns.Msg) (uint32, bool)) (uint32, bool) {
+	held, cacheable := ttl(response)
+	if !cacheable {
+		return 0, false
+	}
+	remaining, signed := signatureLifetime(response, now)
+	switch {
+	case !signed || remaining >= held:
+		return held, true
+	case remaining == 0:
+		return 0, false
+	}
+	clampResponseTTLs(response, 0, remaining)
+	return remaining, true
+}
+
+// signatureLifetime reports the seconds left before the first RRSIG in the
+// answer or authority section expires, and whether there was one. Expiration
+// is serial-number arithmetic (RFC 4034 section 3.1.5), so it is read
+// relative to now rather than as an absolute time.
+func signatureLifetime(response *dns.Msg, now time.Time) (uint32, bool) {
+	clock := uint32(now.Unix())
+	remaining, signed := ^uint32(0), false
+	for _, records := range [][]dns.RR{response.Answer, response.Ns} {
+		for _, record := range records {
+			signature, ok := record.(*dns.RRSIG)
+			if !ok {
+				continue
+			}
+			signed = true
+			left := int32(signature.Expiration - clock)
+			if left <= 0 {
+				return 0, true
+			}
+			remaining = min(remaining, uint32(left))
+		}
+	}
+	return remaining, signed
 }
 
 // negativeTTL derives how long a NODATA or NXDOMAIN answer may be held. RFC 2308

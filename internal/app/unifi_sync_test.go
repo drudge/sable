@@ -771,7 +771,7 @@ func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
 	}
 	sync := func() {
 		t.Helper()
-		if _, _, err := syncer.synchronize(t.Context(), configuration.settings, true); err != nil && built[len(built)-1].err == nil {
+		if _, _, err := syncer.synchronize(t.Context(), configuration.settings, false); err != nil && built[len(built)-1].err == nil {
 			t.Fatalf("synchronize: %v", err)
 		}
 	}
@@ -789,19 +789,36 @@ func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
 		t.Fatal("the wizard's read replaced the sync's client or was not closed")
 	}
 
+	// A preview of settings that are not saved yet reads through its own
+	// client too, and one of the saved settings reuses the kept one.
+	trial := settings
+	trial.Site = "trial"
+	if _, err := syncer.Preview(t.Context(), trial); err != nil {
+		t.Fatal(err)
+	}
+	if len(built) != 3 || built[2].closed != 1 || syncer.controller != built[0] || built[0].closed != 0 {
+		t.Fatal("a preview of unsaved settings replaced the sync's client")
+	}
+	if _, err := syncer.Preview(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(built) != 3 || built[0].calls != 3 {
+		t.Fatalf("a preview of the saved settings built %d clients; want the kept one reused", len(built))
+	}
+
 	configuration.settings.Site = "branch"
 	sync()
-	if len(built) != 3 || built[0].closed != 1 {
+	if len(built) != 4 || built[0].closed != 1 {
 		t.Fatalf("changed settings: built %d clients, old one closed %d times", len(built), built[0].closed)
 	}
 
-	built[2].err = errors.New("controller unreachable")
+	built[3].err = errors.New("controller unreachable")
 	sync()
-	if built[2].closed != 1 || syncer.controller != nil {
+	if built[3].closed != 1 || syncer.controller != nil {
 		t.Fatal("a failed run kept its client")
 	}
 	sync()
-	if len(built) != 4 {
-		t.Fatalf("the run after a failure built %d clients in all; want 4", len(built))
+	if len(built) != 5 {
+		t.Fatalf("the run after a failure built %d clients in all; want 5", len(built))
 	}
 }

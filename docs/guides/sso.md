@@ -34,6 +34,12 @@ Use a second browser session to test a non-administrator user and an intended ad
 
 Switch an account to SSO-only under its **Sign-In** settings only after testing. Sable requires an administrator with password or passkey sign-in because it cannot repair an unavailable identity provider for you.
 
+## Move to a new issuer
+
+Each link remembers the issuer it was made under and only accepts sign-ins from that issuer, because a subject is only unique within the provider that issued it. When you run the wizard with a different issuer URL, the review step shows how many accounts are linked to the old one. Leave **Keep their sign-ins with this provider** ticked if it is the same provider at a new address, and the links move to the new issuer when you finish. Clear it if this is a different provider: those accounts then need another way in until someone links them again.
+
+If the issuer is changed in the configuration file instead, linked accounts are refused until you run the wizard and keep their sign-ins.
+
 ## Troubleshoot safely
 
 Check issuer reachability, exact callback URLs, client secret, scopes, clock synchronization, and the group claim. Provider group changes reconcile on sign-in; do not assume all existing sessions instantly reflect an upstream change. Use local account/session controls when immediate revocation is required.

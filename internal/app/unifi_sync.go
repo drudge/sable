@@ -240,8 +240,22 @@ func closeController(reader unifiInventoryReader) {
 // new transport being left behind on every run. The client is rebuilt when
 // the settings change, and after a failed run in case it is what broke (a
 // replaced CA file, say).
-func (syncer *unifiSyncer) controllerInventory(ctx context.Context, options unifi.Options) (unifi.Inventory, error) {
+//
+// A preview passes keep false. It may be trying settings that are not saved
+// yet, and replacing the kept client for them would close it under a sync
+// that is still using it and leave the next sync to rebuild it again, so a
+// preview with different settings reads through a client of its own.
+func (syncer *unifiSyncer) controllerInventory(ctx context.Context, options unifi.Options, keep bool) (unifi.Inventory, error) {
 	syncer.controllerMu.Lock()
+	if !keep && (syncer.controller == nil || syncer.controllerOptions != options) {
+		syncer.controllerMu.Unlock()
+		reader, err := syncer.newReader(options)
+		if err != nil {
+			return unifi.Inventory{}, err
+		}
+		defer closeController(reader)
+		return reader.Inventory(ctx)
+	}
 	if syncer.controller == nil || syncer.controllerOptions != options {
 		if syncer.controller != nil {
 			closeController(syncer.controller)
@@ -339,7 +353,7 @@ func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniF
 	if !found || !credentials.Configured() {
 		return unifi.Plan{}, 0, errors.New("UniFi controller credentials are not configured")
 	}
-	inventory, err := syncer.controllerInventory(ctx, controllerOptions(settings, credentials))
+	inventory, err := syncer.controllerInventory(ctx, controllerOptions(settings, credentials), !preview)
 	if err != nil {
 		return unifi.Plan{}, 0, err
 	}

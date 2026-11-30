@@ -16,6 +16,7 @@ import (
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dnsprovider"
 	"github.com/drudge/sable/internal/jobstatus"
+	"github.com/drudge/sable/internal/outbound"
 )
 
 const (
@@ -407,7 +408,7 @@ func discoverAddress(ctx context.Context, endpoint, recordType string) (netip.Ad
 			if len(previous) >= 3 {
 				return errors.New("address service redirected too many times")
 			}
-			return nil
+			return outbound.CheckRedirect(request, previous)
 		},
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)

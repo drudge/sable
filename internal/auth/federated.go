@@ -15,6 +15,17 @@ import (
 // account and the provider is not permitted to create one.
 var ErrNoFederatedAccount = errors.New("no Sable account is linked to that identity")
 
+// ErrIdentityIssuer is returned by a store when a subject is linked under a
+// different issuer from the one now vouching for it. A subject is only unique
+// within its issuer, so the link does not answer to anyone else's.
+var ErrIdentityIssuer = errors.New("identity is linked under a different issuer")
+
+// SameIssuer compares two issuer identifiers the way discovery does, ignoring
+// a trailing slash that one provider document includes and another omits.
+func SameIssuer(first, second string) bool {
+	return strings.TrimRight(first, "/") == strings.TrimRight(second, "/")
+}
+
 // FederatedIdentity is a sign-in the identity provider has already vouched
 // for. The oidc package proves it; nothing here re-checks a signature.
 //
@@ -45,9 +56,10 @@ type FederatedIdentity struct {
 // sign-in. Resolving groups into roles happens before this point, so the auth
 // package stays free of any knowledge about claim shapes.
 type FederatedPolicy struct {
-	// Provider is the stable key an identity is stored under. It does not
-	// change when the issuer URL does, so moving a provider to a new hostname
-	// keeps every existing link intact.
+	// Provider is the key an identity is stored under. Issuer is who vouched
+	// for this sign-in, and a link only answers to the issuer it was made
+	// under: moving a provider to a new hostname keeps its links only when the
+	// operator says it is the same provider, which moves them over.
 	Provider string
 	Issuer   string
 
@@ -110,7 +122,7 @@ func (service *Service) FederatedLogin(
 		service.audit(ctx, &user.ID, "auth.federated.profile.failed", clientIP, userAgent, err.Error())
 	}
 	service.syncFederatedAvatar(ctx, user, identity, clientIP, userAgent, now)
-	if err := service.store.TouchIdentity(ctx, policy.Provider, identity.Subject, now); err != nil {
+	if err := service.store.TouchIdentity(ctx, policy.Provider, policy.Issuer, identity.Subject, now); err != nil {
 		service.audit(ctx, &user.ID, "auth.federated.touch.failed", clientIP, userAgent, err.Error())
 	}
 
@@ -185,8 +197,14 @@ func (service *Service) resolveFederatedUser(
 	clientIP, userAgent string,
 	now time.Time,
 ) (User, error) {
-	user, err := service.store.UserByIdentity(ctx, policy.Provider, identity.Subject)
+	user, err := service.store.UserByIdentity(ctx, policy.Provider, policy.Issuer, identity.Subject)
 	switch {
+	case errors.Is(err, ErrIdentityIssuer):
+		// Linking or provisioning from here would collide with the existing
+		// link, and moving it is the operator's call, made in Settings.
+		service.audit(ctx, nil, ActionFederatedDenied, clientIP, userAgent,
+			fmt.Sprintf("subject is linked under another issuer, not %s", policy.Issuer))
+		return User{}, ErrForbidden
 	case err == nil:
 		if !user.LoginAllowed {
 			// LoginAllowed is false for a disabled account as well as one with

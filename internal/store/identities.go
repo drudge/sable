@@ -15,8 +15,16 @@ import (
 // UserByIdentity finds the account an identity provider's subject is bound to.
 // This is the only lookup a repeat sign-in performs: the subject is stable
 // where a username or an email address at the provider is not.
-func (store *Store) UserByIdentity(ctx context.Context, provider, subject string) (auth.User, error) {
+//
+// A subject is only unique within the issuer that minted it, so a link made
+// under one issuer answers only to that issuer. A different one gets
+// auth.ErrIdentityIssuer rather than the account: pointing Sable at another
+// provider must not let whoever holds the same subject string there sign in as
+// somebody else. A link with no recorded issuer predates the check and is
+// accepted; the sign-in that follows records the issuer on it.
+func (store *Store) UserByIdentity(ctx context.Context, provider, issuer, subject string) (auth.User, error) {
 	var user auth.User
+	var linkedIssuer string
 	err := store.database.QueryRowContext(
 		ctx,
 		`SELECT users.id, users.username, profiles.display_name, profiles.email, users.password_hash,
@@ -24,19 +32,22 @@ func (store *Store) UserByIdentity(ctx context.Context, provider, subject string
     SELECT 1 FROM sable_user_roles AS memberships
     JOIN sable_role_grants AS grants ON grants.role_id = memberships.role_id
     WHERE memberships.user_id = users.id AND grants.surface = `+store.placeholder(1)+`
-)
+), identities.issuer
 FROM sable_user_identities AS identities
 JOIN sable_users AS users ON users.id = identities.user_id
 JOIN sable_user_profiles AS profiles ON profiles.user_id = users.id
 WHERE identities.provider = `+store.placeholder(2)+` AND identities.subject = `+store.placeholder(3),
 		auth.SurfaceWeb, provider, subject,
 	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Email, &user.PasswordHash, &user.PasswordLogin,
-		&user.AvatarETag, &user.LoginAllowed)
+		&user.AvatarETag, &user.LoginAllowed, &linkedIssuer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, auth.ErrNotFound
 	}
 	if err != nil {
 		return auth.User{}, fmt.Errorf("find linked identity: %w", err)
+	}
+	if linkedIssuer != "" && !auth.SameIssuer(linkedIssuer, issuer) {
+		return auth.User{}, auth.ErrIdentityIssuer
 	}
 	return user, nil
 }
@@ -108,15 +119,63 @@ VALUES (`+store.placeholders(6)+`)`, provider, subject, userID, issuer, now.UTC(
 }
 
 // TouchIdentity records that a linked identity signed in, which is what the
-// console shows as the provider's last successful sign-in.
-func (store *Store) TouchIdentity(ctx context.Context, provider, subject string, now time.Time) error {
+// console shows as the provider's last successful sign-in. It also records the
+// issuer on a link made before Sable kept one, so the next sign-in is held to
+// it; a link that already names an issuer keeps it.
+func (store *Store) TouchIdentity(ctx context.Context, provider, issuer, subject string, now time.Time) error {
 	if _, err := store.database.ExecContext(ctx,
 		"UPDATE sable_user_identities SET last_login_at = "+store.placeholder(1)+
-			" WHERE provider = "+store.placeholder(2)+" AND subject = "+store.placeholder(3),
-		now.UTC(), provider, subject); err != nil {
+			", issuer = CASE WHEN issuer = '' THEN "+store.placeholder(2)+" ELSE issuer END"+
+			" WHERE provider = "+store.placeholder(3)+" AND subject = "+store.placeholder(4),
+		now.UTC(), issuer, provider, subject); err != nil {
 		return fmt.Errorf("record identity sign-in: %w", err)
 	}
 	return nil
+}
+
+// IdentitiesUnderOtherIssuers counts the links a provider made under issuers other
+// than the given one, which is what the console warns about before the issuer
+// changes: those accounts stop signing in unless their links move with it.
+func (store *Store) IdentitiesUnderOtherIssuers(ctx context.Context, provider, issuer string) (int, error) {
+	rows, err := store.database.QueryContext(ctx,
+		"SELECT issuer FROM sable_user_identities WHERE provider = "+store.placeholder(1)+" AND issuer <> ''", provider)
+	if err != nil {
+		return 0, fmt.Errorf("count identity links: %w", err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var linked string
+		if err := rows.Scan(&linked); err != nil {
+			return 0, fmt.Errorf("count identity links: %w", err)
+		}
+		if !auth.SameIssuer(linked, issuer) {
+			count++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("count identity links: %w", err)
+	}
+	return count, nil
+}
+
+// MoveIdentitiesToIssuer re-homes every link a provider holds onto a new
+// issuer. It is the operator's answer to "this is the same provider at a new
+// address": the subjects are the same people, so their links follow. It
+// reports how many links moved.
+func (store *Store) MoveIdentitiesToIssuer(ctx context.Context, provider, issuer string) (int, error) {
+	result, err := store.database.ExecContext(ctx,
+		"UPDATE sable_user_identities SET issuer = "+store.placeholder(1)+
+			" WHERE provider = "+store.placeholder(2)+" AND issuer <> "+store.placeholder(3),
+		issuer, provider, issuer)
+	if err != nil {
+		return 0, fmt.Errorf("move identity links: %w", err)
+	}
+	moved, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("move identity links: %w", err)
+	}
+	return int(moved), nil
 }
 
 // UnlinkIdentity detaches an account from a provider. It refuses to strip the

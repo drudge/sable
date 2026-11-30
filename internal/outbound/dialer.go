@@ -123,5 +123,5 @@ func usable(addresses []netip.Addr, network string) []netip.Addr {
 func HTTPClient(resolver Resolver, timeout time.Duration, policy Policy) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = NewDialer(resolver, policy).DialContext
-	return &http.Client{Transport: transport, Timeout: timeout}
+	return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: CheckRedirect}
 }

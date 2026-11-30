@@ -610,7 +610,7 @@ func (process *process) startWeb(ctx context.Context) error {
 	if process.authentication != nil {
 		// Single sign-on rides on the authentication service, so a deployment
 		// with security switched off has no provider and no sign-in button.
-		singleSignOn := newSSOService(process.configurationManager, process.oidcSecrets, process.authentication, process.logger, process.handler)
+		singleSignOn := newSSOService(process.configurationManager, process.oidcSecrets, process.authentication, process.database, process.logger, process.handler)
 		webServer.SetSSO(singleSignOn)
 		webServer.SetSSOAdministration(singleSignOn)
 	}

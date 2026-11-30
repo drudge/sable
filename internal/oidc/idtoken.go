@@ -118,7 +118,7 @@ func validateClaims(payload []byte, check verification) (Identity, error) {
 	if err := json.Unmarshal(payload, &registered); err != nil {
 		return Identity{}, fmt.Errorf("%w: payload is not a claim set: %v", ErrInvalidToken, err)
 	}
-	if normalizeIssuer(registered.Issuer) != normalizeIssuer(check.issuer) {
+	if NormalizeIssuer(registered.Issuer) != NormalizeIssuer(check.issuer) {
 		return Identity{}, fmt.Errorf("%w: issued by %q, expected %q", ErrInvalidToken, registered.Issuer, check.issuer)
 	}
 	if registered.Subject == "" {
@@ -167,7 +167,7 @@ func validateClaims(payload []byte, check verification) (Identity, error) {
 	}
 	names := check.claims.withDefaults()
 	identity := Identity{
-		Issuer:        normalizeIssuer(registered.Issuer),
+		Issuer:        NormalizeIssuer(registered.Issuer),
 		Subject:       registered.Subject,
 		Username:      stringClaim(raw, names.Username),
 		DisplayName:   stringClaim(raw, "name"),
