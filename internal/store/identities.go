@@ -165,7 +165,7 @@ func (store *Store) IdentitiesUnderOtherIssuers(ctx context.Context, provider, i
 // hold such a link to whichever issuer signs it in first, which after a
 // provider change is a different provider. It reports how many it bound.
 func (store *Store) BindUnboundIdentities(ctx context.Context, provider, issuer string) (int, error) {
-	result, err := store.database.ExecContext(ctx,
+	result, err := store.exec(ctx,
 		"UPDATE sable_user_identities SET issuer = "+store.placeholder(1)+
 			" WHERE provider = "+store.placeholder(2)+" AND issuer = ''",
 		issuer, provider)
