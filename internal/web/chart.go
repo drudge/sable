@@ -222,16 +222,16 @@ func (counters chartedCounters) storeBucket(start time.Time) store.QueryStatsBuc
 // statsHistory turns cumulative handler counters into per-bucket deltas, keeps
 // a short window of them in memory, and hands the rest to the store.
 type statsHistory struct {
-	mu            sync.RWMutex
-	store         statsStore
-	logger        *slog.Logger
-	previous      dnsserver.Stats
-	seeded        bool
-	buckets       map[int64]chartedCounters
-	pending       map[int64]chartedCounters
-	lastActivity  time.Time
-	retention     time.Duration
-	lifetime lifetimeCounters
+	mu           sync.RWMutex
+	store        statsStore
+	logger       *slog.Logger
+	previous     dnsserver.Stats
+	seeded       bool
+	buckets      map[int64]chartedCounters
+	pending      map[int64]chartedCounters
+	lastActivity time.Time
+	retention    time.Duration
+	lifetime     lifetimeCounters
 	// unflushed is what this process has counted since its last successful
 	// write. The store adds it to the shared totals, so nodes that share one
 	// database each add their own share instead of replacing the others'.
