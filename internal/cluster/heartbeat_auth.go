@@ -23,10 +23,6 @@ const (
 	// maximumRetiredStatusKeys bounds the status keys a primary remembers
 	// from earlier removals.
 	maximumRetiredStatusKeys = 8
-	// retiredStatusKeyGrace is how long a member without a signing key may
-	// keep signing with the status key a removal replaced: long enough for
-	// its next sync response to hand it the new one.
-	retiredStatusKeyGrace = 2 * time.Minute
 )
 
 // nodeSignatureContext keeps a heartbeat signature from being valid for
@@ -89,15 +85,23 @@ func validNodeHeartbeatSignature(encodedKey string, heartbeat Heartbeat, signatu
 	return ed25519.Verify(key, append([]byte(nodeSignatureContext), contents...), decoded)
 }
 
-var errHeartbeatSignature = errors.New("synchronization signature is invalid")
+var (
+	errHeartbeatSignature = errors.New("synchronization signature is invalid")
+	// errRetiredStatusKey is a member without a signing key that still signs
+	// with the status key a removal replaced. Nothing tells it from the
+	// removed node, which knows that key too, so it has to join again.
+	errRetiredStatusKey = errors.New("the cluster status key was replaced when a member was removed; join this node to the cluster again")
+)
 
 // authenticateHeartbeatLocked decides whether heartbeat comes from the member
 // it names. A member with a signing key must sign with it; the status key no
 // longer counts for that member, so a removed node that knows the status key
 // cannot speak for it. A member without one (a release before signing keys)
-// still proves itself with the status key, or for retiredStatusKeyGrace with
-// the one a removal replaced. A node that is no longer a member and signs
-// with a retired status key is told it was removed.
+// still proves itself with the current status key. A status key a removal
+// replaced proves nothing: the removed node knows it, and anything that
+// accepted it would answer with the new status key and the cluster's state.
+// A node that is no longer a member and signs with one is told it was
+// removed.
 func (service *Service) authenticateHeartbeatLocked(heartbeat Heartbeat, proof HeartbeatProof) error {
 	entry, isMember := manifestMember(service.manifest, heartbeat.NodeID)
 	if isMember && entry.SigningKey != "" {
@@ -119,9 +123,7 @@ func (service *Service) authenticateHeartbeatLocked(heartbeat Heartbeat, proof H
 		if !isMember {
 			return ErrNodeRemoved
 		}
-		if service.clock().Sub(retired.RetiredAt) <= retiredStatusKeyGrace {
-			return nil
-		}
+		return errRetiredStatusKey
 	}
 	return errHeartbeatSignature
 }
@@ -129,9 +131,8 @@ func (service *Service) authenticateHeartbeatLocked(heartbeat Heartbeat, proof H
 // recordSigningKeyLocked lists a member's signing key the first time an
 // authenticated heartbeat offers one, so from then on only that key speaks
 // for it. Only the primary changes the manifest. The heartbeat must also carry
-// the current status key: one a removal retired still authenticates an
-// unkeyed member for a short grace, but the removed node knows it too, and
-// pinning a key on its word would hand it that member for good.
+// the current status key, which authenticateHeartbeatLocked already holds an
+// unkeyed member to.
 func (service *Service) recordSigningKeyLocked(heartbeat Heartbeat, proof HeartbeatProof, now time.Time) error {
 	index := -1
 	for position, node := range service.manifest.Nodes {

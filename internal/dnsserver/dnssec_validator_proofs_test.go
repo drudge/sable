@@ -214,3 +214,82 @@ func wildcardAnswer(t *testing.T, now time.Time, zone validatorTestKey, record d
 	signature.Hdr.Name = owner
 	return expanded, signature
 }
+
+// Gemini's third review: an NSEC whose next name sits below the next closer
+// name covers it in canonical order but shows it exists as an empty
+// non-terminal. Taken as covering it, the apex NSEC as closest encloser
+// denied every name under the empty non-terminal, here y.ent.secure.demo.,
+// which sorts after leaf.ent.secure.demo. and may well exist.
+func TestNSECProofsDoNotDenyNamesUnderAnEmptyNonTerminal(t *testing.T) {
+	t.Parallel()
+	nsec := func(owner, next string) *dns.NSEC {
+		return &dns.NSEC{
+			Hdr:        dns.RR_Header{Name: owner, Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: 300},
+			NextDomain: next, TypeBitMap: []uint16{dns.TypeA, dns.TypeRRSIG, dns.TypeNSEC},
+		}
+	}
+	apex := nsec("secure.demo.", "a.secure.demo.")
+	apex.TypeBitMap = []uint16{dns.TypeNS, dns.TypeSOA, dns.TypeRRSIG, dns.TypeNSEC, dns.TypeDNSKEY}
+	records := []dns.RR{apex, nsec("a.secure.demo.", "leaf.ent.secure.demo.")}
+	if provesNameError(records, "y.ent.secure.demo.", true) {
+		t.Fatal("an NSEC over an empty non-terminal proved a name below it missing")
+	}
+	if provesWildcardExpansion(records, "y.ent.secure.demo.", "secure.demo.", true) {
+		t.Fatal("an NSEC over an empty non-terminal proved a wildcard expansion below it")
+	}
+	if provesWildcardNoData(append(records, nsec("*.secure.demo.", "a.secure.demo.")), "y.ent.secure.demo.", dns.TypeAAAA, true) {
+		t.Fatal("an NSEC over an empty non-terminal proved wildcard NODATA below it")
+	}
+}
+
+// Gemini's third review: opt-out leaves unsigned delegations out of the
+// NSEC3 chain, so an opt-out record covering the next closer name doesn't
+// show the name is missing; .com's chain covers google.com that way. An
+// NXDOMAIN resting on one is insecure (RFC 5155 section 9.2), not secure.
+func TestDNSSECValidatorTreatsAnOptOutNameErrorAsInsecure(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	validator, parent, _, query := proofTestChain(t, now)
+	soa := validatorSOA("demo.")
+	apex := validatorNSEC3(dns.HashName("demo.", dns.SHA1, 0, ""), strings.Repeat("V", 32), "demo.", dns.TypeNS, dns.TypeSOA, dns.TypeRRSIG, dns.TypeDNSKEY)
+	if apex.Flags&1 == 0 {
+		t.Fatal("setup: validatorNSEC3 should make opt-out records")
+	}
+	covering := wideNSEC3(t, "demo.", "google.demo.", "*.demo.")
+	if apex.Match("google.demo.") || covering.Match("demo.") {
+		t.Skip("hashes collided")
+	}
+	forged := signedDenial(t, now, "google.demo.", dns.TypeA, dns.RcodeNameError,
+		signedRecord{soa, parent}, signedRecord{apex, parent}, signedRecord{covering, parent})
+	state, err := validator.validate(context.Background(), forged, forged.Question[0], query)
+	if err != nil || state != validationInsecure {
+		t.Fatalf("validate() = %v, %v; want insecure", state, err)
+	}
+	// Without opt-out the same chain proves the name missing.
+	apex.Flags, covering.Flags = 0, 0
+	honest := signedDenial(t, now, "google.demo.", dns.TypeA, dns.RcodeNameError,
+		signedRecord{soa, parent}, signedRecord{apex, parent}, signedRecord{covering, parent})
+	state, err = validator.validate(context.Background(), honest, honest.Question[0], query)
+	if err != nil || state != validationSecure {
+		t.Fatalf("honest validate() = %v, %v; want secure", state, err)
+	}
+}
+
+// Gemini's third review: the validator kept a zone's state for up to the
+// response's TTL even when its signatures ran out sooner. The response cache
+// was already clamped to them.
+func TestValidatorZoneStateExpiresWithItsSignatures(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	validator := &dnssecValidator{now: func() time.Time { return now }}
+	response := new(dns.Msg)
+	response.Ns = []dns.RR{
+		validatorSOA("demo."),
+		&dns.RRSIG{Hdr: dns.RR_Header{Name: "demo.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 3600},
+			TypeCovered: dns.TypeSOA, Expiration: uint32(now.Add(90 * time.Second).Unix())},
+	}
+	response.Ns[0].Header().Ttl = 3600
+	if got, want := validator.cacheExpiration(response), now.Add(90*time.Second); !got.Equal(want) {
+		t.Fatalf("cacheExpiration() = %v; want %v", got, want)
+	}
+}
