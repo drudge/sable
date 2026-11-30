@@ -37,6 +37,7 @@ func (server *Server) passkeyAuth() PasskeyAuthenticator {
 const passkeyLoginBegin = "/auth/passkey/login/begin"
 const passkeyLoginFinish = "/auth/passkey/login/finish"
 const passkeyCeremonyTTL = 5 * time.Minute
+
 // maxPasskeyCeremonies is the most passkey ceremonies held at once, and
 // maxPasskeyCeremoniesPerClient the most for one client address. A full
 // client loses its own oldest, so one client starting ceremonies in a loop
