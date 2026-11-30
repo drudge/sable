@@ -35,7 +35,7 @@ func TestCompleteReturnsTheVerifiedIdentity(t *testing.T) {
 	if strings.Join(identity.Groups, ",") != "dns-admins,noc" {
 		t.Errorf("groups = %v, want [dns-admins noc]", identity.Groups)
 	}
-	if identity.Issuer != normalizeIssuer(provider.issuer()) {
+	if identity.Issuer != NormalizeIssuer(provider.issuer()) {
 		t.Errorf("issuer = %q, want %q", identity.Issuer, provider.issuer())
 	}
 }

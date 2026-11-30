@@ -1994,6 +1994,8 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 .fact-copy.is-copied .copy-icon-default { display: none; }
 .fact-copy.is-copied .copy-icon-success { display: flex; color: var(--success); }
 .sso-review-note { margin: 0; font-size: 0.8125rem; line-height: 1.5; }
+.sso-review-links .checkbox { margin-top: .35rem; }
+.sso-review-links .checkbox span { color: var(--foreground); font-size: .75rem; }
 .sso-badge { margin-left: 0.35rem; }
 .signin-methods { display: grid; gap: var(--space-2); }
 .signin-method-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); padding: 0.65rem 0.85rem; }
