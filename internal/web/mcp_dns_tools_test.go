@@ -1,12 +1,16 @@
 package web
 
 import (
+	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/miekg/dns"
 
+	"github.com/drudge/sable/internal/auth"
 	blockcompiler "github.com/drudge/sable/internal/blocking"
 	"github.com/drudge/sable/internal/dnsserver"
 	"github.com/drudge/sable/internal/querylog"
@@ -171,5 +175,35 @@ func TestMCPLookupHoldsForwarderZonesToTheirScope(t *testing.T) {
 	configuration.zoneSnapshot.Zones = append(configuration.zoneSnapshot.Zones, forwarder)
 	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "www.corp.test"}); !strings.Contains(failure, "cannot read") {
 		t.Fatalf("scoped lookup in another forwarder zone = %q, want refused", failure)
+	}
+}
+
+// Gemini's third review: these answered 404 for a zone that doesn't exist and
+// 403 for one the account can't read, so a scoped account could list every
+// zone by probing names. Both are 404 now.
+func TestZoneEndpointsDoNotRevealZonesTheAccountCannotRead(t *testing.T) {
+	t.Parallel()
+	server, _ := newMCPTestServer(t)
+	scoped := auth.Principal{UserID: 2, Username: "reader", Grants: []auth.Grant{
+		{Permission: auth.PermissionZonesRead, ResourceType: auth.ResourceZone, ResourceID: "zone-example"},
+		{Permission: auth.PermissionZonesExport, ResourceType: auth.ResourceZone, ResourceID: "zone-example"},
+	}}
+	for path, handler := range map[string]http.HandlerFunc{
+		"/api/v1/zones/export?zone=":     server.exportZone,
+		"/api/v1/zones/ds?zone=":         server.zoneDS,
+		"/api/v1/zones/dnssec?zone=":     server.zoneDNSSECStatus,
+		"/api/v1/zones/conversion?zone=": server.reviewZoneConversion,
+	} {
+		statuses := map[string]int{}
+		for _, zone := range []string{"other.test", "missing.test"} {
+			request := httptest.NewRequest(http.MethodGet, "http://dns.example.test"+path+zone, nil)
+			request = request.WithContext(context.WithValue(request.Context(), principalContextKey{}, scoped))
+			response := httptest.NewRecorder()
+			handler(response, request)
+			statuses[zone] = response.Code
+		}
+		if statuses["other.test"] != statuses["missing.test"] {
+			t.Errorf("%s: unreadable zone %d, missing zone %d; want the same", path, statuses["other.test"], statuses["missing.test"])
+		}
 	}
 }
