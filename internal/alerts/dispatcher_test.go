@@ -412,3 +412,43 @@ func TestOneRefusedAlertDoesNotHoldUpTheRest(t *testing.T) {
 		t.Fatal("the refused alert was counted as sent, or the others were not")
 	}
 }
+
+// Gemini's third review: two alerts a service always rejects, at the front,
+// failed in a row every round and stopped it before anything behind them was
+// tried. Alerts a destination refused now go last.
+func TestTwoRefusedAlertsDoNotHoldUpTheRest(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	got := []string{}
+	hook := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload webhookAlert
+		_ = json.NewDecoder(request.Body).Decode(&payload)
+		if strings.HasPrefix(payload.ID, "refused") {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		got = append(got, payload.ID)
+		mu.Unlock()
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(hook.Close)
+	source := &staticSource{}
+	dispatcher, sent, _ := newTestDispatcher(t, []config.AlertDestination{{ID: "hook", URL: hook.URL}}, source)
+	ctx := context.Background()
+	if err := dispatcher.Tick(ctx, testNow, true); err != nil {
+		t.Fatal(err)
+	}
+	first, second, later := finding("refused-1"), finding("refused-2"), finding("later")
+	second.ObservedAt, later.ObservedAt = testNow.Add(time.Second), testNow.Add(2*time.Second)
+	source.set(first, second, later)
+	for round := range 2 {
+		_ = dispatcher.Tick(ctx, testNow.Add(time.Duration(round+1)*time.Minute), true)
+	}
+	if !sent.has("hook", "later") {
+		t.Fatal("the alert behind two refused ones never went out")
+	}
+	if sent.has("hook", "refused-1") || sent.has("hook", "refused-2") {
+		t.Fatal("a refused alert was counted as sent")
+	}
+}
