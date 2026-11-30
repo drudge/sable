@@ -138,3 +138,19 @@ func TestDeclineNeedsAnActiveLease(t *testing.T) {
 		t.Fatalf("decline of a released lease saved %+v; want it dropped", answer.Save)
 	}
 }
+
+// Gemini's third review: nothing sets LeaseExpired, so an expired lease still
+// reads as active, and a late DECLINE for it took the free address out of the
+// pool.
+func TestDeclineNeedsAnUnexpiredLease(t *testing.T) {
+	engine := newTestEngine(t, nil)
+	bound := bind(t, engine, testMAC)
+	lease := engine.leases[bound]
+	if lease == nil || lease.State != LeaseActive {
+		t.Fatal("setup: no active lease")
+	}
+	decline := clientPacket(Decline, testMAC, ourServerID(), addrOption(optionRequestedIP, bound.String()))
+	if answer := engine.Handle(lease.ExpiresAt.Add(time.Minute), decline, testLink); len(answer.Save) != 0 {
+		t.Fatalf("decline of an expired lease saved %+v; want it dropped", answer.Save)
+	}
+}

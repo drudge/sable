@@ -312,3 +312,34 @@ func TestAuthorizationStateCarriesIdentitiesAndSignInMethods(t *testing.T) {
 		t.Error("the replicated administrator lost password sign-in")
 	}
 }
+
+// Gemini's third review: a link made before Sable kept issuers was bound to
+// whichever issuer signed it in first, so after a provider change the new
+// provider's subject-1 took over the old one's account. Binding such links
+// before the change holds them to their own issuer, and they count as
+// stranded under any other.
+func TestBindUnboundIdentitiesHoldsLegacyLinksToTheirIssuer(t *testing.T) {
+	store := openIdentityStore(t)
+	ctx := context.Background()
+	seedAdministrator(t, store)
+	if _, err := store.CreateFederatedUser(ctx, "casey", "Casey", "casey@example.com",
+		[]string{"Auditor"}, "oidc", "subject-1", "", time.Now()); err != nil {
+		t.Fatalf("provision federated user: %v", err)
+	}
+	const other = "https://other.example.com"
+	if count, err := store.IdentitiesUnderOtherIssuers(ctx, "oidc", other); err != nil || count != 1 {
+		t.Fatalf("legacy links under other issuers = %d, %v; want 1", count, err)
+	}
+	if bound, err := store.BindUnboundIdentities(ctx, "oidc", "https://id.example.com"); err != nil || bound != 1 {
+		t.Fatalf("bound = %d, %v; want 1", bound, err)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", other, "subject-1"); !errors.Is(err, auth.ErrIdentityIssuer) {
+		t.Fatalf("another issuer after binding = %v, want %v", err, auth.ErrIdentityIssuer)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", "https://id.example.com", "subject-1"); err != nil {
+		t.Fatalf("its own issuer after binding: %v", err)
+	}
+	if bound, err := store.BindUnboundIdentities(ctx, "oidc", other); err != nil || bound != 0 {
+		t.Fatalf("binding again = %d, %v; want 0", bound, err)
+	}
+}
