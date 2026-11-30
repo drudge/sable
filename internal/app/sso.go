@@ -19,9 +19,10 @@ import (
 	"github.com/drudge/sable/internal/web"
 )
 
-// ssoProviderKey is the stable name an identity is stored under. It is not the
-// issuer URL on purpose: moving a provider to a new hostname, or putting it
-// behind a different path, would otherwise orphan every existing link.
+// ssoProviderKey is the name an identity is stored under. A link also records
+// the issuer it was made under and only answers to that issuer; moving a
+// provider to a new hostname keeps its links when the operator confirms it in
+// the setup wizard, which moves them with identityLinks.
 const ssoProviderKey = "oidc"
 
 // avatarFetchTimeout bounds the profile picture download. It is short because
@@ -34,6 +35,13 @@ type federatedAuthenticator interface {
 	FederatedLogin(context.Context, auth.FederatedIdentity, auth.FederatedPolicy, string, string) (auth.Credentials, error)
 }
 
+// identityLinks is the part of the store that re-homes single sign-on links
+// when the issuer changes.
+type identityLinks interface {
+	IdentitiesUnderOtherIssuers(context.Context, string, string) (int, error)
+	MoveIdentitiesToIssuer(context.Context, string, string) (int, error)
+}
+
 // ssoService turns the [oidc] configuration section plus the client secret in
 // the vault into a working relying party, and rebuilds it whenever either one
 // changes.
@@ -44,6 +52,7 @@ type ssoService struct {
 	config  *config.Manager
 	secrets *oidcSecretStore
 	auth    federatedAuthenticator
+	links   identityLinks
 	logger  *slog.Logger
 	client  *http.Client
 	// pictures fetches profile pictures, whose URL the identity may have set
@@ -62,11 +71,12 @@ func newSSOService(
 	manager *config.Manager,
 	secrets *oidcSecretStore,
 	authentication federatedAuthenticator,
+	links identityLinks,
 	logger *slog.Logger,
 	resolver outbound.Resolver,
 ) *ssoService {
 	return &ssoService{
-		config: manager, secrets: secrets, auth: authentication, logger: logger,
+		config: manager, secrets: secrets, auth: authentication, links: links, logger: logger,
 		// A sign-in that hangs holds a browser tab and a request goroutine, so
 		// the provider gets a bounded window rather than the default of none.
 		// The provider itself may run on this host while it is being tried
@@ -372,6 +382,25 @@ func (service *ssoService) Save(ctx context.Context, settings config.OIDC, secre
 		return fmt.Errorf("save single sign-on settings: %w", err)
 	}
 	return nil
+}
+
+// StrandedLinks counts the accounts linked under an issuer other than the
+// given one, which a sign-in through it would refuse.
+func (service *ssoService) StrandedLinks(ctx context.Context, issuer string) (int, error) {
+	if service.links == nil {
+		return 0, nil
+	}
+	return service.links.IdentitiesUnderOtherIssuers(ctx, ssoProviderKey, oidc.NormalizeIssuer(issuer))
+}
+
+// MoveLinks re-homes every existing link onto the issuer, for a provider that
+// moved to a new address. The issuer is normalized the way a verified token's
+// is, since that is what later sign-ins compare against.
+func (service *ssoService) MoveLinks(ctx context.Context, issuer string) (int, error) {
+	if service.links == nil {
+		return 0, nil
+	}
+	return service.links.MoveIdentitiesToIssuer(ctx, ssoProviderKey, oidc.NormalizeIssuer(issuer))
 }
 
 // SetEnabled turns single sign-on on or off and leaves every other setting as

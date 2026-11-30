@@ -470,34 +470,46 @@ func (server *Server) exportRuntimeLogs(writer http.ResponseWriter, request *htt
 		}))
 		return
 	}
-	// Pages are newest first, so the export walks from the last page back to
-	// reach the file's oldest-first order without holding the whole history in
-	// memory to reverse it.
-	query := serverlog.Query{Page: 1, PageSize: 250, Search: values.Get("search"), Level: values.Get("level")}
-	result, err := pager.ServerLogEntries(request.Context(), query)
-	if err != nil {
-		server.logger.Error("export server log", "error", err)
-		http.Error(writer, "server log history unavailable", http.StatusInternalServerError)
-		return
+	// The export reads forward from a cursor rather than by page, and stops at
+	// what was logged when it started, so entries written meanwhile neither
+	// shift it nor keep it running.
+	query := serverlog.Query{
+		PageSize: runtimeLogExportBatch, Search: values.Get("search"), Level: values.Get("level"),
+		OldestFirst: true, Until: time.Now(),
 	}
-	for page := result.TotalPages; page >= 1; page-- {
-		query.Page = page
-		if page != result.Page {
-			result, err = pager.ServerLogEntries(request.Context(), query)
-			if err != nil {
-				server.logger.Error("continue server log export", "error", err, "page", page)
-				return
+	for first := true; ; first = false {
+		result, err := pager.ServerLogEntries(request.Context(), query)
+		if err != nil {
+			server.logger.Error("export server log", "error", err)
+			if first {
+				http.Error(writer, "server log history unavailable", http.StatusInternalServerError)
 			}
+			return
 		}
-		writeRuntimeLogLines(writer, result.Entries)
+		for _, entry := range result.Entries {
+			writeRuntimeLogLine(writer, entry)
+		}
+		if len(result.Entries) < runtimeLogExportBatch {
+			return
+		}
+		last := result.Entries[len(result.Entries)-1]
+		query.After = serverlog.Cursor{OccurredAt: last.OccurredAt, ID: last.ID}
 	}
 }
 
+// runtimeLogExportBatch is how many entries the export reads at a time.
+const runtimeLogExportBatch = 250
+
+// writeRuntimeLogLines writes entries that arrive newest first in the oldest
+// first order a log file reads in.
 func writeRuntimeLogLines(writer io.Writer, entries []serverlog.Entry) {
 	for index := len(entries) - 1; index >= 0; index-- {
-		entry := entries[index]
-		_, _ = fmt.Fprintf(writer, "%s level=%s msg=%q %s\n", entry.OccurredAt.Local().Format(time.RFC3339Nano), runtimeLevelName(entry.Level), entry.Message, serverlog.AttributeText(entry.Attributes))
+		writeRuntimeLogLine(writer, entries[index])
 	}
+}
+
+func writeRuntimeLogLine(writer io.Writer, entry serverlog.Entry) {
+	_, _ = fmt.Fprintf(writer, "%s level=%s msg=%q %s\n", entry.OccurredAt.Local().Format(time.RFC3339Nano), runtimeLevelName(entry.Level), entry.Message, serverlog.AttributeText(entry.Attributes))
 }
 
 func (server *Server) exportQueryLogs(writer http.ResponseWriter, request *http.Request) {

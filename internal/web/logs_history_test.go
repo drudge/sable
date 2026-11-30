@@ -1,9 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +29,24 @@ func (store *testServerLogStore) ServerLogEntries(_ context.Context, query serve
 			continue
 		}
 		matched = append(matched, entry)
+	}
+	if query.OldestFirst {
+		// The store's forward read: oldest first, after the cursor, no count.
+		slices.SortFunc(matched, func(left, right serverlog.Entry) int {
+			return cmp.Or(left.OccurredAt.Compare(right.OccurredAt), cmp.Compare(left.ID, right.ID))
+		})
+		after := query.After
+		forward := make([]serverlog.Entry, 0, query.PageSize)
+		for _, entry := range matched {
+			if after.ID != 0 && cmp.Or(entry.OccurredAt.Compare(after.OccurredAt), cmp.Compare(entry.ID, after.ID)) <= 0 {
+				continue
+			}
+			if len(forward) == query.PageSize {
+				break
+			}
+			forward = append(forward, entry)
+		}
+		return serverlog.Page{Entries: forward, PageSize: query.PageSize}, nil
 	}
 	if query.Page < 1 {
 		query.Page = 1
@@ -202,5 +223,29 @@ func TestRuntimeLogExportWritesHistoryOldestFirst(t *testing.T) {
 	}
 	if !(oldest < middle && middle < newest) {
 		t.Fatalf("export is not oldest first: %q", body)
+	}
+}
+
+// A history longer than one batch comes out whole, in order, once each.
+func TestRuntimeLogExportWalksTheWholeHistoryOnce(t *testing.T) {
+	t.Parallel()
+	base := time.Now().Add(-time.Hour)
+	entries := make([]serverlog.Entry, 0, 600)
+	for id := 600; id >= 1; id-- {
+		// Pairs share a timestamp, so the cursor has to break ties by ID.
+		entries = append(entries, serverlog.Entry{ID: uint64(id), OccurredAt: base.Add(time.Duration(id/2) * time.Second),
+			Level: slog.LevelInfo, Message: fmt.Sprintf("entry-%04d", id)})
+	}
+	server := newRuntimeLogTestServerWithStore(t, config.Defaults(), &testServerLogStore{entries: entries})
+
+	body := serveRequest(server, "GET", "/api/v1/logs/runtime/export").Body.String()
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if len(lines) != 600 {
+		t.Fatalf("export has %d lines, want 600", len(lines))
+	}
+	for index, line := range lines {
+		if want := fmt.Sprintf("entry-%04d", index+1); !strings.Contains(line, want) {
+			t.Fatalf("line %d = %q, want %s", index, line, want)
+		}
 	}
 }

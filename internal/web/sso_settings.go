@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -30,6 +31,11 @@ type ssoAdministration interface {
 	// soon as the provider answers, the same way the UniFi wizard stores
 	// controller credentials once the controller responds.
 	PutSecret(context.Context, string) error
+	// StrandedLinks counts the accounts linked under an issuer other than the
+	// given one, which stop signing in once it is saved unless MoveLinks moves
+	// them onto it.
+	StrandedLinks(context.Context, string) (int, error)
+	MoveLinks(context.Context, string) (int, error)
 }
 
 // SSOProbeResult is what a provider advertises about itself.
@@ -275,6 +281,9 @@ func (server *Server) runSSOWizard(writer http.ResponseWriter, request *http.Req
 		server.ssoWizardProvider(writer, request, wizard)
 	case pages.SSOStepClaims, pages.SSOStepRoles:
 		wizard.Step = pages.SSOWizardSteps.Next(step, nil)
+		if wizard.Step == pages.SSOStepReview {
+			wizard.StrandedLinks = server.ssoStrandedLinks(request, wizard.Issuer)
+		}
 		server.renderSSOWizard(writer, request, http.StatusOK, wizard)
 	case pages.SSOStepReview:
 		server.ssoWizardFinish(writer, request, wizard)
@@ -324,17 +333,55 @@ func (server *Server) ssoWizardProvider(writer http.ResponseWriter, request *htt
 	server.renderSSOWizard(writer, request, http.StatusOK, wizard)
 }
 
-// ssoWizardFinish saves the provider and switches it on.
+// ssoWizardFinish saves the provider and switches it on, then moves existing
+// links onto its issuer when the operator said it is the same provider.
 func (server *Server) ssoWizardFinish(writer http.ResponseWriter, request *http.Request, wizard pages.SSOWizardView) {
 	settings := ssoSettingsFromWizard(wizard)
 	settings.Enabled = true
+	// Counted again rather than trusted from the form, so the answer below
+	// describes the database as it is now.
+	wizard.StrandedLinks = server.ssoStrandedLinks(request, settings.Issuer)
 	if err := server.ssoAdmin.Save(request.Context(), settings, ""); err != nil {
 		wizard.Error = err.Error()
 		server.renderSSOWizard(writer, request, http.StatusUnprocessableEntity, wizard)
 		return
 	}
 	server.recordControlPlaneAudit(request, "integrations.sso.save", "configured single sign-on for "+settings.Issuer)
-	server.renderIntegrationsMutation(writer, request, http.StatusOK, "Single sign-on is set up.", "")
+	message := "Single sign-on is set up."
+	if wizard.StrandedLinks > 0 {
+		if request.FormValue("sso_keep_links") != "true" {
+			message += " " + ssoLinksPhrase(wizard.StrandedLinks) + " linked to the previous issuer can no longer sign in with it."
+		} else if moved, err := server.ssoAdmin.MoveLinks(request.Context(), settings.Issuer); err != nil {
+			// The provider is saved and working; only the move failed, and
+			// running the wizard again retries it.
+			server.renderIntegrationsMutation(writer, request, http.StatusOK, message,
+				"Existing sign-ins were not moved to the new issuer: "+err.Error())
+			return
+		} else {
+			server.recordControlPlaneAudit(request, "integrations.sso.links",
+				fmt.Sprintf("moved %d single sign-on links to %s", moved, settings.Issuer))
+			message += " " + ssoLinksPhrase(moved) + " kept their sign-ins."
+		}
+	}
+	server.renderIntegrationsMutation(writer, request, http.StatusOK, message, "")
+}
+
+// ssoStrandedLinks counts the links the issuer would strand. A failure counts
+// as none: the wizard then saves without offering to move anything, which is
+// the safe side, and the operator can run it again.
+func (server *Server) ssoStrandedLinks(request *http.Request, issuer string) int {
+	count, err := server.ssoAdmin.StrandedLinks(request.Context(), issuer)
+	if err != nil {
+		return 0
+	}
+	return count
+}
+
+func ssoLinksPhrase(count int) string {
+	if count == 1 {
+		return "1 account"
+	}
+	return fmt.Sprintf("%d accounts", count)
 }
 
 // renderSSOWizard re-renders the page with the wizard open on its current step.

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -146,8 +148,10 @@ func TestOneFailingDestinationDoesNotHoldUpTheRest(t *testing.T) {
 	if len(working.received()) != 2 {
 		t.Fatalf("the working destination got %d alerts", len(working.received()))
 	}
-	// The broken one stopped at its first failure and was not told it was sent.
-	if len(broken.received()) != 1 || sent.has("broken", "one") || sent.has("broken", "two") {
+	// The broken one tried a second alert to tell a down destination from one
+	// refused alert, stopped when that failed too, and was not told either
+	// was sent.
+	if len(broken.received()) != 2 || sent.has("broken", "one") || sent.has("broken", "two") {
 		t.Fatalf("the broken destination got %d requests", len(broken.received()))
 	}
 	if status := dispatcher.Status()["broken"]; !status.Failing() || !strings.Contains(status.LastError, "502") {
@@ -158,7 +162,7 @@ func TestOneFailingDestinationDoesNotHoldUpTheRest(t *testing.T) {
 	if err := dispatcher.Tick(ctx, testNow.Add(2*time.Minute), true); err != nil {
 		t.Fatal(err)
 	}
-	if len(broken.received()) != 3 || dispatcher.Status()["broken"].Failing() {
+	if len(broken.received()) != 4 || dispatcher.Status()["broken"].Failing() {
 		t.Fatalf("after recovering, the broken destination got %d requests", len(broken.received()))
 	}
 }
@@ -363,5 +367,48 @@ func TestANewLeadTakesStockInsteadOfSendingAgain(t *testing.T) {
 	}
 	if len(hook.received()) != 1 {
 		t.Fatalf("the new lead sent %d alerts, want the one that is new", len(hook.received()))
+	}
+}
+
+// A destination that refuses one alert, say a payload it will not take, still
+// hears the ones after it. The refused one is retried next round rather than
+// counted as sent.
+func TestOneRefusedAlertDoesNotHoldUpTheRest(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	got := []string{}
+	hook := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload webhookAlert
+		_ = json.NewDecoder(request.Body).Decode(&payload)
+		if payload.ID == "refused" {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		got = append(got, payload.ID)
+		mu.Unlock()
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(hook.Close)
+	source := &staticSource{}
+	dispatcher, sent, _ := newTestDispatcher(t, []config.AlertDestination{{ID: "hook", URL: hook.URL}}, source)
+	ctx := context.Background()
+	if err := dispatcher.Tick(ctx, testNow, true); err != nil {
+		t.Fatal(err)
+	}
+	refused, after, last := finding("refused"), finding("after"), finding("last")
+	after.ObservedAt, last.ObservedAt = testNow.Add(time.Second), testNow.Add(2*time.Second)
+	source.set(refused, after, last)
+	if err := dispatcher.Tick(ctx, testNow.Add(time.Minute), true); err == nil {
+		t.Fatal("a refused alert was not reported")
+	}
+	mu.Lock()
+	delivered := strings.Join(got, ",")
+	mu.Unlock()
+	if delivered != "after,last" {
+		t.Fatalf("delivered %q; want the alerts after the refused one", delivered)
+	}
+	if sent.has("hook", "refused") || !sent.has("hook", "after") || !sent.has("hook", "last") {
+		t.Fatal("the refused alert was counted as sent, or the others were not")
 	}
 }

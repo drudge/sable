@@ -109,9 +109,18 @@ func (store *Store) ServerLogEntries(ctx context.Context, query serverlog.Query)
 	if !query.Until.IsZero() {
 		addCondition("occurred_at <= "+store.placeholder(len(arguments)+1), query.Until.UTC())
 	}
+	if query.OldestFirst && query.After.ID != 0 {
+		at := query.After.OccurredAt.UTC()
+		addCondition("(occurred_at > "+store.placeholder(len(arguments)+1)+
+			" OR (occurred_at = "+store.placeholder(len(arguments)+2)+" AND id > "+store.placeholder(len(arguments)+3)+"))",
+			at, at, int64(query.After.ID))
+	}
 	where := ""
 	if len(conditions) > 0 {
 		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	if query.OldestFirst {
+		return store.serverLogEntriesForward(ctx, where, arguments, query.PageSize)
 	}
 
 	var total int
@@ -147,6 +156,26 @@ LIMIT `+store.placeholder(len(selectArguments)-1)+` OFFSET `+store.placeholder(l
 		Entries: entries, Page: query.Page, PageSize: query.PageSize,
 		TotalEntries: total, TotalPages: totalPages,
 	}, nil
+}
+
+// serverLogEntriesForward reads one batch oldest first from the cursor the
+// caller folded into where.
+func (store *Store) serverLogEntriesForward(ctx context.Context, where string, arguments []any, limit int) (serverlog.Page, error) {
+	arguments = append(arguments, limit)
+	rows, err := store.database.QueryContext(ctx, `
+SELECT id, occurred_at, level, message, attributes
+FROM sable_server_log`+where+`
+ORDER BY occurred_at ASC, id ASC
+LIMIT `+store.placeholder(len(arguments)), arguments...)
+	if err != nil {
+		return serverlog.Page{}, fmt.Errorf("read server log entries: %w", err)
+	}
+	defer rows.Close()
+	entries, err := scanServerLogEntries(rows, limit)
+	if err != nil {
+		return serverlog.Page{}, err
+	}
+	return serverlog.Page{Entries: entries, PageSize: limit}, nil
 }
 
 func scanServerLogEntries(rows *sql.Rows, capacity int) ([]serverlog.Entry, error) {

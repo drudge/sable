@@ -212,6 +212,11 @@ type SSOWizardView struct {
 	// Probe is what the provider said about itself when the first step
 	// contacted it.
 	Probe SSOProbeView
+	// StrandedLinks counts the accounts linked under an issuer other than
+	// this one. A link only answers to its own issuer, so the review step
+	// asks whether this is the same provider at a new address and the links
+	// should move with it.
+	StrandedLinks int
 }
 
 // SSOProbeView is what a provider advertises in its discovery document. The
@@ -1928,6 +1933,16 @@ templ SSOWizardReviewStep(wizard SSOWizardView) {
 			}
 		}
 	}
+	if wizard.StrandedLinks > 0 {
+		<div class="unifi-status warning sso-review-links">
+			@Icon("alert-triangle")
+			<div>
+				<strong>{ ssoStrandedLinksTitle(wizard.StrandedLinks) }</strong>
+				<span>Sable only accepts a sign-in from the issuer an account was linked with. Keep the links if this is the same provider at a new address. Clear the box if it is a different provider; those accounts then need another way in until someone links them again.</span>
+				<label class="checkbox"><input type="checkbox" name="sso_keep_links" value="true" checked/><span>Keep their sign-ins with this provider</span></label>
+			</div>
+		</div>
+	}
 	<p class="muted-cell sso-review-note">{ ssoWizardProvisionSummary(wizard) }. Nobody loses their password; each person switches to SSO only from the administration page.</p>
 	@SSOWizardCarriedProvider(wizard)
 	@SSOWizardCarriedClaims(wizard)
@@ -2022,6 +2037,13 @@ func ssoProbeSummary(probe SSOProbeView) string {
 		parts = append(parts, "single logout is available")
 	}
 	return strings.Join(parts, ", ") + "."
+}
+
+func ssoStrandedLinksTitle(count int) string {
+	if count == 1 {
+		return "1 account is linked to a different issuer"
+	}
+	return fmt.Sprintf("%d accounts are linked to a different issuer", count)
 }
 
 func ssoWizardProvisionSummary(wizard SSOWizardView) string {

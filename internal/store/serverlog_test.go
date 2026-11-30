@@ -260,3 +260,47 @@ func TestServerLogSearchTreatsWildcardsLiterally(t *testing.T) {
 		}
 	}
 }
+
+// The export's forward read walks oldest first from a cursor, breaks ties on
+// the same timestamp by ID, and is not shifted by entries written meanwhile.
+func TestServerLogEntriesReadForwardFromACursor(t *testing.T) {
+	t.Parallel()
+
+	opened := openServerLogStore(t)
+	ctx := context.Background()
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
+	batch := make([]serverlog.Entry, 0, 7)
+	for index := range 7 {
+		// Three entries share each timestamp.
+		batch = append(batch, serverlog.Entry{OccurredAt: base.Add(time.Duration(index/3) * time.Second), Level: slog.LevelInfo,
+			Message: string(rune('a' + index))})
+	}
+	if err := opened.WriteServerLogEntries(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	read := ""
+	query := serverlog.Query{OldestFirst: true, PageSize: 2}
+	for pass := 0; ; pass++ {
+		page, err := opened.ServerLogEntries(ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range page.Entries {
+			read += entry.Message
+		}
+		if pass == 0 {
+			// Something newer arrives while the export runs.
+			if err := opened.WriteServerLogEntries(ctx, []serverlog.Entry{{OccurredAt: time.Now().UTC(), Level: slog.LevelInfo, Message: "z"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(page.Entries) < 2 {
+			break
+		}
+		last := page.Entries[len(page.Entries)-1]
+		query.After = serverlog.Cursor{OccurredAt: last.OccurredAt, ID: last.ID}
+	}
+	if read != "abcdefgz" {
+		t.Fatalf("read %q, want every entry once, oldest first", read)
+	}
+}

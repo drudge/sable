@@ -10,7 +10,7 @@ import (
 func TestSidebarListsSystemPagesUnderItsOnlyHeading(t *testing.T) {
 	t.Parallel()
 
-	page := renderComponent(t, AppDocument(DashboardView{CanSettings: true, CanAdministration: true, CanCluster: true, CanLogs: true}, "Dashboard", "dashboard", Empty()))
+	page := renderComponent(t, AppDocument(DashboardView{CanSettings: true, CanZones: true, CanAdministration: true, CanCluster: true, CanLogs: true}, "Dashboard", "dashboard", Empty()))
 	start := strings.Index(page, `id="primary-navigation"`)
 	if start < 0 {
 		t.Fatal("application shell has no primary navigation")
@@ -36,5 +36,17 @@ func assertInOrder(t *testing.T, name, markup string, markers ...string) {
 			t.Errorf("%s lists %q out of order", name, marker)
 		}
 		last = at
+	}
+}
+
+// The DNS client needs zones.read, so an account without it is not offered
+// the page or its command palette entries.
+func TestDNSClientIsHiddenWithoutZonesRead(t *testing.T) {
+	t.Parallel()
+	page := renderComponent(t, AppDocument(DashboardView{CanLogs: true}, "Dashboard", "dashboard", Empty()))
+	for _, hidden := range []string{`href="/dns-client"`, `id="command-page-dns-client"`, `id="command-action-query"`} {
+		if strings.Contains(page, hidden) {
+			t.Errorf("page offers %s to an account without zones.read", hidden)
+		}
 	}
 }
