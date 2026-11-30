@@ -36,8 +36,8 @@ func (store *Store) WatchedLookups(ctx context.Context, after int64, domains []s
 	}
 	conditions = append(conditions, "name_key IN ("+strings.Join(exact, ", ")+")")
 	for _, domain := range domains {
-		arguments = append(arguments, "%."+strings.ToLower(domain))
-		conditions = append(conditions, "name_key LIKE "+store.placeholder(len(arguments)))
+		arguments = append(arguments, "%."+escapeLike(strings.ToLower(domain)))
+		conditions = append(conditions, "name_key LIKE "+store.placeholder(len(arguments))+` ESCAPE '\'`)
 	}
 	arguments = append(arguments, limit)
 	rows, err := store.database.QueryContext(ctx, `

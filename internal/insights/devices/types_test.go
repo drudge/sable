@@ -173,3 +173,45 @@ func TestIdentifyCountsAnyMQTTBroker(t *testing.T) {
 		t.Fatalf("guess = %+v", guess)
 	}
 }
+
+// A laptop that visits a company's website is not that company's hardware,
+// so the website says nothing about the device. The names the hardware
+// itself looks up still do.
+func TestIdentifyIgnoresCompanyWebsites(t *testing.T) {
+	t.Parallel()
+	built := Build(Input{Activity: querylog.ClientActivityReport{Clients: []querylog.ClientActivity{
+		{Client: "10.0.7.20", Queries: 40}, {Client: "10.0.7.21", Queries: 40},
+	}}})
+	Identify(built, map[string][]string{
+		"10.0.7.20": {"www.roku.com", "roku.com.", "sonos.com", "WWW.Ecobee.com", "lge.com"},
+		"10.0.7.21": {"logs.roku.com", "rokutime.com"},
+	})
+	for _, device := range built {
+		switch device.Addresses[0].Address {
+		case "10.0.7.20":
+			if len(device.Guess.Reasons) != 0 {
+				t.Fatalf("website visits gave a guess: %+v", device.Guess)
+			}
+		case "10.0.7.21":
+			if device.Guess.Type != "streaming-player" {
+				t.Fatalf("Roku lookups guessed %+v", device.Guess)
+			}
+		}
+	}
+}
+
+// Every listed website belongs to a service that is a clue, so the list
+// cannot drift into names Identify never sees.
+func TestClueWebsitesBelongToClueServices(t *testing.T) {
+	t.Parallel()
+	for website := range clueWebsites {
+		found, ok := services.Lookup(website)
+		if !ok {
+			t.Errorf("%s belongs to no service", website)
+			continue
+		}
+		if _, clue := serviceClues[found.ID]; !clue {
+			t.Errorf("%s belongs to %s, which is not a clue", website, found.ID)
+		}
+	}
+}

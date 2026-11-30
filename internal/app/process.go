@@ -24,6 +24,7 @@ import (
 	"github.com/drudge/sable/internal/insights/devices"
 	"github.com/drudge/sable/internal/localnet"
 	"github.com/drudge/sable/internal/neighbors"
+	"github.com/drudge/sable/internal/outbound"
 	"github.com/drudge/sable/internal/querylog"
 	"github.com/drudge/sable/internal/secrets"
 	"github.com/drudge/sable/internal/serverlog"
@@ -609,7 +610,7 @@ func (process *process) startWeb(ctx context.Context) error {
 	if process.authentication != nil {
 		// Single sign-on rides on the authentication service, so a deployment
 		// with security switched off has no provider and no sign-in button.
-		singleSignOn := newSSOService(process.configurationManager, process.oidcSecrets, process.authentication, process.logger)
+		singleSignOn := newSSOService(process.configurationManager, process.oidcSecrets, process.authentication, process.logger, process.handler)
 		webServer.SetSSO(singleSignOn)
 		webServer.SetSSOAdministration(singleSignOn)
 	}
@@ -691,12 +692,19 @@ func (process *process) startAlerts() {
 	webServer.SetPushKeys(pushKeys)
 	process.stateReplicator.setAlerts(process.alertSecrets, pushKeys, database)
 	alertDispatcher := &alerts.Dispatcher{
-		Config:   process.current,
-		Secrets:  process.alertSecrets,
-		Sent:     database,
-		Browsers: &alerts.Browsers{Keys: pushKeys, Store: database, Logger: process.logger},
-		Icon:     webassets.URL("sable-icon-180.png"),
-		Logger:   process.logger,
+		Config:  process.current,
+		Secrets: process.alertSecrets,
+		Sent:    database,
+		// A webhook is a URL an administrator typed, so it may be a service
+		// on this host. A push endpoint comes from whichever browser
+		// subscribed, so it may only be a public push service.
+		Client: outbound.HTTPClient(process.handler, 30*time.Second, outbound.Anywhere),
+		Browsers: &alerts.Browsers{
+			Keys: pushKeys, Store: database, Logger: process.logger,
+			Client: outbound.HTTPClient(process.handler, 30*time.Second, outbound.PublicOnly),
+		},
+		Icon:   webassets.URL("sable-icon-180.png"),
+		Logger: process.logger,
 	}
 	process.alertDispatcher = alertDispatcher
 	alertDispatcher.Add(webServer.InsightAlerts())

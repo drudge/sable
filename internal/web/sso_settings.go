@@ -19,6 +19,9 @@ type ssoAdministration interface {
 	Status(context.Context) SSOStatusView
 	Check(context.Context) SSOStatusView
 	Save(context.Context, config.OIDC, string) error
+	// SetEnabled flips the saved configuration's switch and keeps the rest,
+	// including the fields the status view does not show.
+	SetEnabled(context.Context, bool) error
 	Remove(context.Context) error
 	// Probe contacts a provider that is not saved yet, so the wizard can
 	// refuse a bad issuer before the operator fills in the rest.
@@ -231,10 +234,7 @@ func (server *Server) setSSOEnabled(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	enabled := request.FormValue("enabled") == "true"
-	status := server.ssoAdmin.Status(request.Context())
-	settings := ssoSettingsFromStatus(status)
-	settings.Enabled = enabled
-	if err := server.ssoAdmin.Save(request.Context(), settings, ""); err != nil {
+	if err := server.ssoAdmin.SetEnabled(request.Context(), enabled); err != nil {
 		server.renderIntegrationsMutation(writer, request, http.StatusUnprocessableEntity, "", err.Error())
 		return
 	}
@@ -469,32 +469,6 @@ func (server *Server) removeSSO(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	server.renderIntegrationsMutation(writer, request, http.StatusOK, "Single sign-on removed.", "")
-}
-
-// ssoSettingsFromStatus rebuilds the configuration behind the current status,
-// so a toggle can be applied without the operator re-entering everything.
-func ssoSettingsFromStatus(status SSOStatusView) config.OIDC {
-	settings := config.DefaultOIDC()
-	settings.Enabled = status.Enabled
-	settings.DisplayName = status.Label
-	settings.Issuer = status.Issuer
-	settings.ClientID = status.ClientID
-	settings.RedirectURL = status.RedirectURL
-	if len(status.Scopes) > 0 {
-		settings.Scopes = status.Scopes
-	}
-	if status.UsernameClaim != "" {
-		settings.UsernameClaim = status.UsernameClaim
-	}
-	if status.GroupsClaim != "" {
-		settings.GroupsClaim = status.GroupsClaim
-	}
-	settings.Provision = status.Provision
-	settings.LinkByVerifiedEmail = status.LinkByEmail
-	settings.SyncRoles = status.SyncRoles
-	settings.DefaultRoles = status.DefaultRoles
-	settings.RoleMappings = status.Mappings
-	return settings
 }
 
 // ssoSettingsFromForm reads the editor dialog. Enabling happens here because

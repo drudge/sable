@@ -246,6 +246,7 @@ func TestUniFiSyncLeavesHandAuthoredRecordsAlone(t *testing.T) {
 	// be removed while the hand-authored record stays.
 	reader := &stubReader{inventory: unifi.Inventory{Networks: testInventory().Networks}}
 	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
+	syncer.controller = nil // the sync keeps its client between runs
 	syncer.runOnce(t.Context())
 
 	forward := editor.zone(t, "clients.example.net")
@@ -743,5 +744,64 @@ func TestUniFiSyncNowDuringAnAttemptKeepsRunning(t *testing.T) {
 	}
 	if !syncer.Status().Running {
 		t.Error("queued sync stopped reporting running when the earlier attempt finished")
+	}
+}
+
+// closingReader counts how often the sync lets go of it.
+type closingReader struct {
+	stubReader
+	closed int
+}
+
+func (reader *closingReader) Close() { reader.closed++ }
+
+// The sync keeps one controller client between runs, rather than leaving a
+// transport with open connections behind every time, and builds a new one
+// when the settings change or a run fails. The wizard's reads never touch it.
+func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
+	settings := testSettings(mapping("net-lan", "Default", "clients.example.net"))
+	configuration := &stubConfiguration{settings: settings}
+	syncer := newTestSyncer(t, settings, &stubZoneEditor{}, nil)
+	syncer.configuration = configuration
+	var built []*closingReader
+	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) {
+		reader := &closingReader{stubReader: stubReader{inventory: testInventory()}}
+		built = append(built, reader)
+		return reader, nil
+	}
+	sync := func() {
+		t.Helper()
+		if _, _, err := syncer.synchronize(t.Context(), configuration.settings, true); err != nil && built[len(built)-1].err == nil {
+			t.Fatalf("synchronize: %v", err)
+		}
+	}
+
+	sync()
+	sync()
+	if len(built) != 1 || built[0].calls != 2 {
+		t.Fatalf("two runs built %d clients; want 1 used twice", len(built))
+	}
+
+	if _, err := syncer.Inventory(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(built) != 2 || built[1].closed != 1 || syncer.controller != built[0] {
+		t.Fatal("the wizard's read replaced the sync's client or was not closed")
+	}
+
+	configuration.settings.Site = "branch"
+	sync()
+	if len(built) != 3 || built[0].closed != 1 {
+		t.Fatalf("changed settings: built %d clients, old one closed %d times", len(built), built[0].closed)
+	}
+
+	built[2].err = errors.New("controller unreachable")
+	sync()
+	if built[2].closed != 1 || syncer.controller != nil {
+		t.Fatal("a failed run kept its client")
+	}
+	sync()
+	if len(built) != 4 {
+		t.Fatalf("the run after a failure built %d clients in all; want 4", len(built))
 	}
 }
