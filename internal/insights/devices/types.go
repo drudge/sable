@@ -139,6 +139,27 @@ var serviceClues = map[string][]clue{
 	"mqtt": {{"smart-home", 3}}, "cloudflare-tunnel": {{"server", 2}},
 }
 
+// clueWebsites are the company websites among the names of the services in
+// serviceClues. A laptop that visits roku.com is no Roku, so a website, bare
+// or with www., never counts as a clue. The names the hardware itself talks
+// to, such as logs.roku.com or rokutime.com, still do. Services whose clue is
+// a computer are left alone, since a computer is what visits a website.
+var clueWebsites = map[string]bool{
+	"ring.com": true, "wyze.com": true, "wyzecam.com": true, "arlo.com": true, "blinkforhome.com": true,
+	"eufy.com": true, "eufylife.com": true, "simplisafe.com": true, "meethue.com": true, "philips-hue.com": true,
+	"sonos.com": true, "roku.com": true, "chromecast.com": true, "lge.com": true, "vizio.com": true,
+	"xbox.com": true, "playstation.com": true, "nintendo.com": true, "hpsmart.com": true, "epson.com": true,
+	"brother.com": true, "brother-usa.com": true, "synology.com": true, "qnap.com": true, "android.com": true,
+	"alexa.amazon.com": true, "ecobee.com": true, "tuya.com": true, "kasasmart.com": true, "tapo.com": true,
+	"smartthings.com": true, "chamberlain.com": true, "irobot.com": true,
+}
+
+// clueWebsite reports a name that is one of clueWebsites.
+func clueWebsite(name string) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	return clueWebsites[strings.TrimPrefix(name, "www.")]
+}
+
 // ClueLabels are the starts of host labels that are evidence of a device type
 // whoever runs the host. Smart home hardware hears from its maker's cloud
 // through an MQTT broker, such as mqtt.example.com or mqtt2.example.com, which
@@ -365,14 +386,15 @@ func nameWords(name string) []string {
 }
 
 // Identify guesses every device's type. names holds, per client address, the
-// names it queried that belong to services in ServiceClueIDs.
+// names it queried that belong to services in ServiceClueIDs. A company's
+// website among them is not evidence (clueWebsites).
 func Identify(list []Device, names map[string][]string) {
 	for index := range list {
 		seen := make(map[string]bool)
 		used := make([]services.Service, 0)
 		for _, address := range list[index].Addresses {
 			for _, name := range names[address.Address] {
-				if service, found := services.Lookup(name); found && !seen[service.ID] {
+				if service, found := services.Lookup(name); found && !seen[service.ID] && !clueWebsite(name) {
 					seen[service.ID] = true
 					used = append(used, service)
 				}
