@@ -68,12 +68,16 @@ func openDHCPSocket(ctx context.Context, port int, shared bool) (*udpDHCPConn, e
 }
 
 func (conn *udpDHCPConn) ReadPacket(buffer []byte) (int, dhcpArrival, error) {
-	n, control, _, err := conn.packet.ReadFrom(buffer)
+	n, control, source, err := conn.packet.ReadFrom(buffer)
 	if err != nil || control == nil {
 		return n, dhcpArrival{}, err
 	}
 	to, _ := netip.AddrFromSlice(control.Dst)
-	return n, dhcpArrival{ifIndex: control.IfIndex, to: to.Unmap()}, nil
+	arrival := dhcpArrival{ifIndex: control.IfIndex, to: to.Unmap()}
+	if udp, ok := source.(*net.UDPAddr); ok {
+		arrival.from = udp.AddrPort().Addr().Unmap()
+	}
+	return n, arrival, nil
 }
 
 func (conn *udpDHCPConn) WritePacket(payload []byte, ifIndex int, source netip.Addr, destination netip.AddrPort) error {
