@@ -631,6 +631,7 @@ func signedResponse(request *dns.Msg, ttl uint32) *dns.Msg {
 	response.Answer = append(response.Answer, &dns.RRSIG{
 		Hdr:         dns.RR_Header{Name: request.Question[0].Name, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: ttl},
 		TypeCovered: dns.TypeA, Algorithm: 13, Labels: 2, OrigTtl: ttl,
+		Inception: uint32(time.Now().Add(-time.Hour).Unix()), Expiration: uint32(time.Now().Add(24 * time.Hour).Unix()),
 		SignerName: "example.com.", Signature: "AAAA",
 	})
 	return response
@@ -852,5 +853,41 @@ func TestCopyCachedResponseKeepsStoredRecordsIntact(t *testing.T) {
 	served.Id = 99
 	if after := stored.String(); after != before {
 		t.Fatalf("stored response changed:\n%s\nwant\n%s", after, before)
+	}
+}
+
+// A signed answer is held no longer than its first signature lasts, whatever
+// its TTL says, and one whose signature already expired is not held at all.
+func TestResponseCacheStopsAtSignatureExpiration(t *testing.T) {
+	t.Parallel()
+	clock := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	cache := NewResponseCache(16)
+	cache.now = func() time.Time { return clock }
+
+	request := clientQuery("example.com.", 1232, true, false)
+	response := signedResponse(request, 3600)
+	signature := response.Answer[len(response.Answer)-1].(*dns.RRSIG)
+	signature.Expiration = uint32(clock.Add(90 * time.Second).Unix())
+	if !cache.Set(request, response, true) {
+		t.Fatal("Set() refused a response with 90 seconds of signature left")
+	}
+	cached, found := cache.Get(request)
+	if !found {
+		t.Fatal("Get() missed the entry")
+	}
+	for _, record := range cached.Answer {
+		if record.Header().Ttl > 90 {
+			t.Fatalf("cached TTL %d outlives the signature's 90 seconds", record.Header().Ttl)
+		}
+	}
+	clock = clock.Add(91 * time.Second)
+	if _, found := cache.Get(request); found {
+		t.Fatal("Get() served an answer after its signature expired")
+	}
+
+	expired := signedResponse(request, 3600)
+	expired.Answer[len(expired.Answer)-1].(*dns.RRSIG).Expiration = uint32(clock.Add(-time.Second).Unix())
+	if cache.Set(request, expired, true) {
+		t.Fatal("Set() kept a response whose signature had already expired")
 	}
 }
