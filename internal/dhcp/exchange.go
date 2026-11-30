@@ -172,7 +172,12 @@ func (exchange *exchange) answerDecline() Result {
 	}
 	address, found := exchange.addrOption(optionRequestedIP)
 	lease := exchange.engine.leases[address]
-	if !found || lease == nil || !exchange.owns(lease) || lease.NodeID != exchange.engine.node {
+	// Only a lease the client holds right now, in the scope it is asking on:
+	// a released or expired one, or one from another link, is not an address
+	// it just found in use, and declining it would take a free address out of
+	// the pool for nothing.
+	if !found || lease == nil || !exchange.owns(lease) || lease.NodeID != exchange.engine.node ||
+		lease.State != LeaseActive || lease.ScopeID != exchange.scope.id {
 		return Result{Drop: "decline for an address the client doesn't hold"}
 	}
 	declined := exchange.engine.decline(exchange.now, exchange.scope, address, exchange.ref.key)

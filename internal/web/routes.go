@@ -194,8 +194,11 @@ func routeTable() []route {
 		{pattern: "GET /", handler: (*Server).dashboard, signedIn: true},
 		{pattern: "GET /about", handler: (*Server).aboutPage, signedIn: true},
 		{pattern: "GET /ui/about/license", handler: (*Server).thirdPartyLicense, signedIn: true},
-		{pattern: "GET /dns-client", handler: (*Server).dnsClientPage, signedIn: true},
-		{pattern: "POST /ui/query", handler: (*Server).query, signedIn: true, replicaLocal: true},
+		// The DNS client sends queries from this host to any server the form
+		// names, so it needs the same grant MCP lookup does rather than just
+		// an account.
+		{pattern: "GET /dns-client", handler: (*Server).dnsClientPage, perm: auth.PermissionZonesRead},
+		{pattern: "POST /ui/query", handler: (*Server).query, perm: auth.PermissionZonesRead, replicaLocal: true},
 		{pattern: "GET /ui/stats", handler: (*Server).runtimeStats, signedIn: true},
 		{pattern: "GET /ui/stats/chart", handler: (*Server).queryStatistics, signedIn: true},
 		{pattern: "GET /ui/stats/insights", handler: (*Server).dashboardInsightsPanel, signedIn: true},

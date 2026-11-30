@@ -179,7 +179,10 @@ func (writer *dohResponseWriter) pack() ([]byte, error) {
 
 func (writer *dohResponseWriter) httpCacheControl() string {
 	if writer.message != nil {
-		if ttl, cacheable := responseTTL(writer.message); cacheable {
+		// responseTTL rewrites a negative answer's TTLs as it works them out,
+		// and the handler has already given this message to the query log,
+		// which reads it on another goroutine. It works on a copy.
+		if ttl, cacheable := responseTTL(writer.message.Copy()); cacheable {
 			return "private, max-age=" + strconv.FormatUint(uint64(ttl), 10)
 		}
 	}
