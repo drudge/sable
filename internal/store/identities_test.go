@@ -44,7 +44,7 @@ func TestFederatedUserIsProvisionedWithoutAPassword(t *testing.T) {
 		t.Fatalf("provision federated user: %v", err)
 	}
 
-	found, err := store.UserByIdentity(ctx, "pocket-id", "subject-1")
+	found, err := store.UserByIdentity(ctx, "pocket-id", "https://id.example.com", "subject-1")
 	if err != nil {
 		t.Fatalf("look up by identity: %v", err)
 	}
@@ -61,8 +61,72 @@ func TestFederatedUserIsProvisionedWithoutAPassword(t *testing.T) {
 
 func TestUserByIdentityReportsNotFoundForAnUnknownSubject(t *testing.T) {
 	store := openIdentityStore(t)
-	if _, err := store.UserByIdentity(context.Background(), "pocket-id", "nobody"); !errors.Is(err, auth.ErrNotFound) {
+	if _, err := store.UserByIdentity(context.Background(), "pocket-id", "https://id.example.com", "nobody"); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("error = %v, want %v", err, auth.ErrNotFound)
+	}
+}
+
+// A subject is unique only within its issuer: another issuer's subject-1 is a
+// different person. Moving the links is what says the new issuer is the same
+// provider at a new address, and only then do they answer to it.
+func TestUserByIdentityAnswersOnlyToItsIssuer(t *testing.T) {
+	store := openIdentityStore(t)
+	ctx := context.Background()
+	seedAdministrator(t, store)
+	created, err := store.CreateFederatedUser(ctx, "casey", "Casey", "casey@example.com",
+		[]string{"Auditor"}, "oidc", "subject-1", "https://id.example.com", time.Now())
+	if err != nil {
+		t.Fatalf("provision federated user: %v", err)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", "https://id.example.com/", "subject-1"); err != nil {
+		t.Fatalf("same issuer with a trailing slash: %v", err)
+	}
+	const moved = "https://sso.example.org"
+	if _, err := store.UserByIdentity(ctx, "oidc", moved, "subject-1"); !errors.Is(err, auth.ErrIdentityIssuer) {
+		t.Fatalf("another issuer = %v, want %v", err, auth.ErrIdentityIssuer)
+	}
+
+	if count, err := store.IdentitiesUnderOtherIssuers(ctx, "oidc", moved); err != nil || count != 1 {
+		t.Fatalf("links under other issuers = %d, %v; want 1", count, err)
+	}
+	if count, err := store.IdentitiesUnderOtherIssuers(ctx, "oidc", "https://id.example.com/"); err != nil || count != 0 {
+		t.Fatalf("links under other issuers than their own = %d, %v; want 0", count, err)
+	}
+	if count, err := store.MoveIdentitiesToIssuer(ctx, "oidc", moved); err != nil || count != 1 {
+		t.Fatalf("moved = %d, %v; want 1", count, err)
+	}
+	found, err := store.UserByIdentity(ctx, "oidc", moved, "subject-1")
+	if err != nil || found.ID != created.ID {
+		t.Fatalf("after the move = %d, %v; want %d", found.ID, err, created.ID)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", "https://id.example.com", "subject-1"); !errors.Is(err, auth.ErrIdentityIssuer) {
+		t.Fatalf("old issuer after the move = %v, want %v", err, auth.ErrIdentityIssuer)
+	}
+}
+
+// A link with no recorded issuer is held to the first one that signs it in.
+func TestTouchIdentityRecordsAMissingIssuer(t *testing.T) {
+	store := openIdentityStore(t)
+	ctx := context.Background()
+	seedAdministrator(t, store)
+	if _, err := store.CreateFederatedUser(ctx, "casey", "Casey", "casey@example.com",
+		[]string{"Auditor"}, "oidc", "subject-1", "", time.Now()); err != nil {
+		t.Fatalf("provision federated user: %v", err)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", "https://id.example.com", "subject-1"); err != nil {
+		t.Fatalf("legacy link: %v", err)
+	}
+	if err := store.TouchIdentity(ctx, "oidc", "https://id.example.com", "subject-1", time.Now()); err != nil {
+		t.Fatalf("touch: %v", err)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", "https://other.example.com", "subject-1"); !errors.Is(err, auth.ErrIdentityIssuer) {
+		t.Fatalf("other issuer after the touch = %v, want %v", err, auth.ErrIdentityIssuer)
+	}
+	if err := store.TouchIdentity(ctx, "oidc", "https://other.example.com", "subject-1", time.Now()); err != nil {
+		t.Fatalf("second touch: %v", err)
+	}
+	if _, err := store.UserByIdentity(ctx, "oidc", "https://id.example.com", "subject-1"); err != nil {
+		t.Fatalf("a touch must not overwrite a recorded issuer: %v", err)
 	}
 }
 
@@ -230,7 +294,7 @@ func TestAuthorizationStateCarriesIdentitiesAndSignInMethods(t *testing.T) {
 		t.Fatalf("replace state on the replica: %v", err)
 	}
 
-	restored, err := replica.UserByIdentity(ctx, "pocket-id", "subject-1")
+	restored, err := replica.UserByIdentity(ctx, "pocket-id", "https://id.example.com", "subject-1")
 	if err != nil {
 		t.Fatalf("look up the replicated identity: %v", err)
 	}

@@ -50,7 +50,7 @@ func newDiscoveryCache(fetcher *fetcher, issuer string, interval time.Duration, 
 	if now == nil {
 		now = time.Now
 	}
-	return &discoveryCache{fetcher: fetcher, issuer: normalizeIssuer(issuer), interval: interval, now: now}
+	return &discoveryCache{fetcher: fetcher, issuer: NormalizeIssuer(issuer), interval: interval, now: now}
 }
 
 // metadataNow returns cached metadata, fetching it when the cache is empty or
@@ -100,7 +100,7 @@ func (cache *discoveryCache) fetch(ctx context.Context) (Metadata, error) {
 	// An issuer that does not name itself is either misconfigured or is
 	// answering for somebody else. Either way its endpoints cannot be trusted,
 	// because the whole chain of trust downstream is anchored on this match.
-	if normalizeIssuer(metadata.Issuer) != cache.issuer {
+	if NormalizeIssuer(metadata.Issuer) != cache.issuer {
 		return Metadata{}, fmt.Errorf("%w: document at %s claims issuer %q", ErrDiscovery, endpoint, metadata.Issuer)
 	}
 	if metadata.AuthorizationEndpoint == "" || metadata.TokenEndpoint == "" || metadata.JWKSURI == "" {

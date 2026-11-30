@@ -56,6 +56,23 @@ func TestLoginLimiterResetsAfterWindowAndSuccess(t *testing.T) {
 	}
 }
 
+// Whoever is locked out used to free themselves by filling the table with
+// made-up keys, because the oldest window went first and theirs was oldest.
+func TestLoginLimiterKeepsALockoutWhenFull(t *testing.T) {
+	t.Parallel()
+
+	limiter := newLoginLimiter(2, 15*time.Minute)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	limiter.failure("attacker", now)
+	limiter.failure("attacker", now)
+	for index := range maximumTrackedLoginKeys + 10 {
+		limiter.failure(fmt.Sprintf("flood-%d", index), now.Add(time.Second))
+	}
+	if limiter.allow("attacker", now.Add(time.Minute)) {
+		t.Fatal("flooding the table cleared a lockout")
+	}
+}
+
 // Ten thousand made-up usernames used to fill the table and lock everyone out
 // for the rest of the window.
 func TestLoginLimiterStaysOpenForNewKeysWhenFull(t *testing.T) {

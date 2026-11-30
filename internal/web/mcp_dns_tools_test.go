@@ -62,6 +62,19 @@ func TestMCPLookupAndCache(t *testing.T) {
 	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "example.com", "type": "BOGUS"}); !strings.Contains(failure, "unsupported") {
 		t.Fatalf("bad type failure = %q", failure)
 	}
+	// A token scoped to example.test reads its own zone through lookup, but
+	// not other.test's records.
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "www.example.test"}); failure != "" {
+		t.Fatalf("lookup in the token's own zone = %q", failure)
+	}
+	for _, name := range []string{"www.other.test", "other.test", "deep.www.secondary.test"} {
+		if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": name}); !strings.Contains(failure, "cannot read") {
+			t.Fatalf("scoped lookup of %s = %q, want refused", name, failure)
+		}
+	}
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_admin", "lookup", map[string]any{"name": "www.other.test"}); failure != "" {
+		t.Fatalf("admin lookup = %q", failure)
+	}
 
 	purged, failure := callMCPToolForTest(t, server, "sable_pat_admin", "purge_cache", map[string]any{"name": "app.example.com"})
 	if failure != "" || purged["removed"] != float64(2) {

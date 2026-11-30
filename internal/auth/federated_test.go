@@ -16,6 +16,7 @@ type fakeStore struct {
 	usersByName     map[string]int64
 	usersByEmail    map[string]int64
 	identities      map[string]int64
+	issuers         map[string]string
 	roles           map[int64][]string
 	grants          map[int64][]Grant
 	nextID          int64
@@ -37,6 +38,7 @@ func newFakeStore() *fakeStore {
 		usersByName:  map[string]int64{},
 		usersByEmail: map[string]int64{},
 		identities:   map[string]int64{},
+		issuers:      map[string]string{},
 		roles:        map[int64][]string{},
 		grants:       map[int64][]Grant{},
 		avatars:      map[int64]Avatar{},
@@ -113,10 +115,13 @@ func (store *fakeStore) RolesHaveSurface(_ context.Context, roles []string, _ Su
 	return true, nil
 }
 
-func (store *fakeStore) UserByIdentity(_ context.Context, provider, subject string) (User, error) {
+func (store *fakeStore) UserByIdentity(_ context.Context, provider, issuer, subject string) (User, error) {
 	id, found := store.identities[provider+"\x00"+subject]
 	if !found {
 		return User{}, ErrNotFound
+	}
+	if linked := store.issuers[provider+"\x00"+subject]; linked != "" && !SameIssuer(linked, issuer) {
+		return User{}, ErrIdentityIssuer
 	}
 	return store.usersByID[id], nil
 }
@@ -129,24 +134,25 @@ func (store *fakeStore) UserByEmail(_ context.Context, email string) (User, erro
 	return store.usersByID[id], nil
 }
 
-func (store *fakeStore) LinkIdentity(_ context.Context, provider, subject, _ string, userID int64, _ time.Time) error {
+func (store *fakeStore) LinkIdentity(_ context.Context, provider, subject, issuer string, userID int64, _ time.Time) error {
 	key := provider + "\x00" + subject
 	if existing, found := store.identities[key]; found && existing != userID {
 		return errors.New("identity is already linked to another account")
 	}
 	store.identities[key] = userID
+	store.issuers[key] = issuer
 	store.linked = append(store.linked, key)
 	return nil
 }
 
-func (store *fakeStore) TouchIdentity(_ context.Context, provider, subject string, _ time.Time) error {
+func (store *fakeStore) TouchIdentity(_ context.Context, provider, _, subject string, _ time.Time) error {
 	store.touched = append(store.touched, provider+"\x00"+subject)
 	return nil
 }
 
 func (store *fakeStore) CreateFederatedUser(
 	_ context.Context, username, displayName, email string, roles []string,
-	provider, subject, _ string, _ time.Time,
+	provider, subject, issuer string, _ time.Time,
 ) (ManagedUser, error) {
 	if _, taken := store.usersByName[username]; taken {
 		return ManagedUser{}, errors.New("username is taken")
@@ -161,6 +167,7 @@ func (store *fakeStore) CreateFederatedUser(
 	store.roles[id] = roles
 	store.grants[id] = []Grant{{Permission: PermissionZonesRead, Surface: SurfaceWeb}}
 	store.identities[provider+"\x00"+subject] = id
+	store.issuers[provider+"\x00"+subject] = issuer
 	return ManagedUser{ID: id, Username: username, DisplayName: displayName, Email: email, Roles: roles}, nil
 }
 
@@ -618,5 +625,33 @@ func TestFederatedLoginSurvivesAnAvatarStoreFailure(t *testing.T) {
 	}
 	if _, err := service.FederatedLogin(context.Background(), identity, defaultPolicy(), "10.0.0.1", "test"); err != nil {
 		t.Fatalf("federated sign-in: %v", err)
+	}
+}
+
+// A subject is only unique within its issuer. Once Sable points at another
+// provider, the same subject string there is somebody else and gets no account:
+// not the linked one, and not a fresh one by email or provisioning either.
+func TestFederatedLoginRefusesASubjectFromAnotherIssuer(t *testing.T) {
+	store := newFakeStore()
+	service := newFederatedService(t, store)
+	identity := FederatedIdentity{Subject: "subject-1", Username: "casey", Email: "casey@example.com", EmailVerified: true}
+	if _, err := service.FederatedLogin(context.Background(), identity, defaultPolicy(), "10.0.0.1", "test"); err != nil {
+		t.Fatalf("first sign-in: %v", err)
+	}
+	users := len(store.usersByID)
+
+	other := defaultPolicy()
+	other.Issuer = "https://evil.example.net"
+	if _, err := service.FederatedLogin(context.Background(), identity, other, "10.0.0.1", "test"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("sign-in from another issuer = %v, want ErrForbidden", err)
+	}
+	if len(store.usersByID) != users {
+		t.Fatalf("users = %d, want %d; another issuer provisioned an account", len(store.usersByID), users)
+	}
+	// The same issuer with a trailing slash is still the same issuer.
+	same := defaultPolicy()
+	same.Issuer += "/"
+	if _, err := service.FederatedLogin(context.Background(), identity, same, "10.0.0.1", "test"); err != nil {
+		t.Fatalf("sign-in from the same issuer with a slash: %v", err)
 	}
 }

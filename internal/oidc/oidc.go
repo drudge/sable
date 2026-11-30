@@ -58,10 +58,10 @@ type Identity struct {
 	Picture string
 }
 
-// normalizeIssuer trims the trailing slash so a configured issuer and the one
+// NormalizeIssuer trims the trailing slash so a configured issuer and the one
 // a provider states in its metadata and tokens compare equal. Providers differ
 // on whether they include it and OpenID Connect requires an exact match, so a
 // stray slash would otherwise reject every token from a correct setup.
-func normalizeIssuer(issuer string) string {
+func NormalizeIssuer(issuer string) string {
 	return strings.TrimRight(strings.TrimSpace(issuer), "/")
 }

@@ -265,7 +265,12 @@ func (validator *dnssecValidator) validate(
 		}
 	}
 	// A name on the answer's alias chain that sits in an unsigned zone makes
-	// the whole answer insecure.
+	// the whole answer insecure. The signed part still has to be what its zone
+	// really holds: a wildcard CNAME replayed over a name that exists, pointing
+	// into an unsigned zone, would otherwise pass as merely insecure.
+	if err := validateWildcardExpansions(response, signers); err != nil {
+		return validationBogus, err
+	}
 	if chainInsecure {
 		return validationInsecure, nil
 	}
@@ -920,7 +925,7 @@ func provesInsecureDelegation(records []dns.RR, name string) bool {
 // answer was stripped.
 func provesOptOutDelegation(records []dns.RR, name string) bool {
 	for closest := parentFQDN(name); ; closest = parentFQDN(closest) {
-		if hasMatchingNSEC3(records, closest) {
+		if hasEncloserNSEC3(records, closest) {
 			next := nextCloserFQDN(name, closest)
 			return slices.ContainsFunc(records, func(record dns.RR) bool {
 				nsec3, ok := record.(*dns.NSEC3)
@@ -955,20 +960,49 @@ func boundedNSEC3(records []dns.RR) []dns.RR {
 }
 
 // denialProofs returns the authority records that may prove something about
-// name. An NSEC or NSEC3 record speaks only for the zone that signed it, so
-// one whose verified signer does not hold name is dropped. Otherwise a zone's
-// wrapping last NSEC, which covers every name outside it in canonical order,
-// would deny names in other zones.
-func denialProofs(records []dns.RR, signers map[validationRRSetKey]string, name string) []dns.RR {
+// name, answering a question of recordType. An NSEC or NSEC3 record speaks only
+// for the zone that signed it, and a proof is only as good as its weakest
+// record, so every record has to come from one zone: the deepest of their
+// signers that holds name. Otherwise a zone's wrapping last NSEC, which covers
+// every name outside it in canonical order, would deny names in other zones,
+// and an ancestor's NSEC3 chain, which covers every hash, could finish a
+// child's closest-encloser proof. A DS record lives on the parent side of a
+// cut, so the zone at name itself cannot deny one.
+func denialProofs(records []dns.RR, signers map[validationRRSetKey]string, name string, recordType uint16) []dns.RR {
 	name = normalizeFQDN(name)
-	return boundedNSEC3(slices.DeleteFunc(slices.Clone(records), func(record dns.RR) bool {
-		header := record.Header()
-		if header.Rrtype != dns.TypeNSEC && header.Rrtype != dns.TypeNSEC3 {
-			return false
+	zone, found := "", false
+	for _, record := range records {
+		signer, ok := denialRecordSigner(record, signers)
+		if !ok || signer == "" || !dns.IsSubDomain(signer, name) || (recordType == dns.TypeDS && signer == name) {
+			continue
 		}
-		signer := signers[validationRRSetKey{owner: normalizeFQDN(header.Name), recordType: header.Rrtype, class: header.Class}]
-		return signer == "" || !dns.IsSubDomain(signer, name)
+		if !found || dns.CountLabel(signer) > dns.CountLabel(zone) {
+			zone, found = signer, true
+		}
+	}
+	if !found {
+		return zoneDenialProofs(records, signers, "")
+	}
+	return zoneDenialProofs(records, signers, zone)
+}
+
+// zoneDenialProofs keeps the authority records zone signed, dropping every
+// other NSEC and NSEC3 record. An empty zone drops them all.
+func zoneDenialProofs(records []dns.RR, signers map[validationRRSetKey]string, zone string) []dns.RR {
+	return boundedNSEC3(slices.DeleteFunc(slices.Clone(records), func(record dns.RR) bool {
+		signer, ok := denialRecordSigner(record, signers)
+		return ok && (zone == "" || signer != zone)
 	}))
+}
+
+// denialRecordSigner names the zone whose key verified an NSEC or NSEC3
+// record, and reports false for any other record.
+func denialRecordSigner(record dns.RR, signers map[validationRRSetKey]string) (string, bool) {
+	header := record.Header()
+	if header.Rrtype != dns.TypeNSEC && header.Rrtype != dns.TypeNSEC3 {
+		return "", false
+	}
+	return signers[validationRRSetKey{owner: normalizeFQDN(header.Name), recordType: header.Rrtype, class: header.Class}], true
 }
 
 // validateResponseProof checks the NSEC or NSEC3 proof a secure answer owes.
@@ -978,7 +1012,7 @@ func validateResponseProof(response *dns.Msg, question dns.Question, signers map
 	if err != nil {
 		return err
 	}
-	proofs := denialProofs(response.Ns, signers, terminalName)
+	proofs := denialProofs(response.Ns, signers, terminalName, question.Qtype)
 	if response.Rcode == dns.RcodeNameError {
 		if !provesNameError(proofs, terminalName) {
 			return fmt.Errorf("NSEC/NSEC3 records do not prove NXDOMAIN for %s", terminalName)
@@ -991,13 +1025,24 @@ func validateResponseProof(response *dns.Msg, question dns.Question, signers map
 		}
 		return nil
 	}
+	return validateWildcardExpansions(response, signers)
+}
+
+// validateWildcardExpansions checks that every answer RRset a wildcard
+// synthesized really had no name of its own to answer from. The denial has to
+// come from the zone that signed the wildcard: RFC 4035 section 5.3.4 and RFC
+// 5155 section 8.8 prove the next closer name absent in that zone, and any
+// other zone's chain says nothing about it.
+func validateWildcardExpansions(response *dns.Msg, signers map[validationRRSetKey]string) error {
 	for _, record := range response.Answer {
 		signature, ok := record.(*dns.RRSIG)
 		if !ok || int(signature.Labels) >= dns.CountLabel(signature.Hdr.Name) {
 			continue
 		}
-		closest := suffixDNSLabels(signature.Hdr.Name, int(signature.Labels))
-		if !provesWildcardExpansion(denialProofs(response.Ns, signers, signature.Hdr.Name), signature.Hdr.Name, closest) {
+		owner := normalizeFQDN(signature.Hdr.Name)
+		closest := suffixDNSLabels(owner, int(signature.Labels))
+		proofs := zoneDenialProofs(response.Ns, signers, normalizeFQDN(signature.SignerName))
+		if !provesWildcardExpansion(proofs, owner, closest) {
 			return fmt.Errorf("NSEC/NSEC3 records do not prove wildcard expansion for %s", signature.Hdr.Name)
 		}
 	}
@@ -1094,7 +1139,7 @@ func provesNoData(records []dns.RR, name string, recordType uint16) bool {
 	for _, record := range records {
 		switch typed := record.(type) {
 		case *dns.NSEC:
-			if normalizeFQDN(typed.Hdr.Name) == name && lacksType(typed.TypeBitMap, recordType) {
+			if normalizeFQDN(typed.Hdr.Name) == name && lacksType(typed.TypeBitMap, recordType) && speaksForTypesAt(typed.TypeBitMap, recordType) {
 				return true
 			}
 			// An empty non-terminal owns no NSEC. One covering it whose next
@@ -1104,12 +1149,34 @@ func provesNoData(records []dns.RR, name string, recordType uint16) bool {
 				return true
 			}
 		case *dns.NSEC3:
-			if typed.Match(name) && lacksType(typed.TypeBitMap, recordType) {
+			if typed.Match(name) && lacksType(typed.TypeBitMap, recordType) && speaksForTypesAt(typed.TypeBitMap, recordType) {
 				return true
 			}
 		}
 	}
 	return provesWildcardNoData(records, name, recordType)
+}
+
+// speaksForTypesAt reports whether a denial record whose owner is the name
+// asked about can prove recordType absent there. At a zone cut the parent's
+// record lists only the delegation, so it says nothing about the child apex's
+// own types: it denies DS and nothing else (RFC 4035 section 5.4, RFC 6840
+// section 4.1). Without this, .com's NSEC3 for any signed child would prove
+// that child's apex has no address.
+func speaksForTypesAt(bitmap []uint16, recordType uint16) bool {
+	return recordType == dns.TypeDS || !zoneCut(bitmap)
+}
+
+// zoneCut reports a parent's record at a delegation: NS without SOA.
+func zoneCut(bitmap []uint16) bool {
+	return hasType(bitmap, dns.TypeNS) && !hasType(bitmap, dns.TypeSOA)
+}
+
+// redirectsBelow reports a record whose owner hands every name below it to
+// another zone or another name: a delegation or a DNAME. Such an owner is
+// never the closest encloser of a name under it (RFC 5155 section 8.3).
+func redirectsBelow(bitmap []uint16) bool {
+	return zoneCut(bitmap) || hasType(bitmap, dns.TypeDNAME)
 }
 
 // lacksType reports a type bitmap without the type, or a CNAME that would
@@ -1137,7 +1204,7 @@ func provesWildcardNoData(records []dns.RR, name string, recordType uint16) bool
 					return true
 				}
 			case *dns.NSEC3:
-				if typed.Match(wildcard) && lacksType(typed.TypeBitMap, recordType) && hasMatchingNSEC3(records, closest) && coversNSEC3Name(records, next) {
+				if typed.Match(wildcard) && lacksType(typed.TypeBitMap, recordType) && hasEncloserNSEC3(records, closest) && coversNSEC3Name(records, next) {
 					return true
 				}
 			}
@@ -1157,7 +1224,7 @@ func provesNameError(records []dns.RR, name string) bool {
 		if hasExactNSEC(records, closest) && !exactNSECDelegatesAbove(records, closest, name) && provesClosestEncloser(records, name, closest) && coversDenialName(records, "*."+closest) {
 			return true
 		}
-		if hasMatchingNSEC3(records, closest) && provesClosestEncloser(records, name, closest) && coversDenialName(records, "*."+closest) {
+		if hasEncloserNSEC3(records, closest) && provesClosestEncloser(records, name, closest) && coversDenialName(records, "*."+closest) {
 			return true
 		}
 		if closest == "." {
@@ -1207,7 +1274,7 @@ func nsecDelegatesAbove(nsec *dns.NSEC, name string) bool {
 	if owner == name || !dns.IsSubDomain(owner, name) {
 		return false
 	}
-	return hasType(nsec.TypeBitMap, dns.TypeDNAME) || (hasType(nsec.TypeBitMap, dns.TypeNS) && !hasType(nsec.TypeBitMap, dns.TypeSOA))
+	return redirectsBelow(nsec.TypeBitMap)
 }
 
 // exactNSECDelegatesAbove reports a delegation or DNAME NSEC at closest,
@@ -1233,7 +1300,7 @@ func provesClosestEncloser(records []dns.RR, name, closest string) bool {
 	if hasExactNSEC(records, closest) {
 		return coversNSECName(records, next)
 	}
-	if hasMatchingNSEC3(records, closest) {
+	if hasEncloserNSEC3(records, closest) {
 		return coversNSEC3Name(records, next)
 	}
 	return false
@@ -1262,18 +1329,27 @@ func hasExactNSEC(records []dns.RR, name string) bool {
 	})
 }
 
-func hasMatchingNSEC3(records []dns.RR, name string) bool {
+// hasEncloserNSEC3 reports an NSEC3 record that matches name and can stand as
+// the closest encloser of a name below it. A delegation's or a DNAME's
+// cannot: .com's NSEC3 for a signed child, joined to any .com NSEC3 that
+// covers a hash, would otherwise deny every name in that child.
+func hasEncloserNSEC3(records []dns.RR, name string) bool {
 	name = normalizeFQDN(name)
 	return slices.ContainsFunc(records, func(record dns.RR) bool {
 		nsec3, ok := record.(*dns.NSEC3)
-		return ok && nsec3.Match(name)
+		return ok && nsec3.Match(name) && !redirectsBelow(nsec3.TypeBitMap)
 	})
 }
 
+// coversNSECName reports an NSEC that covers name. One owned by a delegation
+// or a DNAME above name covers it in canonical order but speaks for nothing
+// below its owner, such as the root's com. NSEC, which covers every name in
+// .com.
 func coversNSECName(records []dns.RR, name string) bool {
+	name = normalizeFQDN(name)
 	return slices.ContainsFunc(records, func(record dns.RR) bool {
 		nsec, ok := record.(*dns.NSEC)
-		return ok && nsecCovers(nsec, name)
+		return ok && nsecCovers(nsec, name) && !nsecDelegatesAbove(nsec, name)
 	})
 }
 

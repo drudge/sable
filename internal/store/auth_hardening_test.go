@@ -28,7 +28,7 @@ func TestSignInLookupsRefuseDisabledAccounts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		byIdentity, err := database.UserByIdentity(ctx, "oidc", "subject-1")
+		byIdentity, err := database.UserByIdentity(ctx, "oidc", "https://id.example.com", "subject-1")
 		if err != nil {
 			t.Fatal(err)
 		}
