@@ -48,7 +48,12 @@ func Post(ctx context.Context, client *http.Client, destination config.AlertDest
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestContext, http.MethodPost, address, bytes.NewReader(built.Body))
 	if err != nil {
-		return "", err
+		// A parse error quotes the URL, which is a webhook's password.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
+		return "", fmt.Errorf("post alert: %w", err)
 	}
 	request.Header.Set("Content-Type", built.ContentType)
 	request.Header.Set("User-Agent", "Sable/"+version.Current().Release)

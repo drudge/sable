@@ -85,6 +85,10 @@ type Dispatcher struct {
 	// of what each destination was sent is its own, while the old lead
 	// already told every destination what is news now.
 	followed bool
+	// refused remembers, per destination, the alerts it turned down. They go
+	// last in the next round, so a few a service always rejects can't sit at
+	// the front and stop the round before anything else is tried.
+	refused map[string]map[string]bool
 }
 
 // Add gives the dispatcher more sources.
@@ -216,7 +220,7 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 	// the refused one waits for the next round without holding up the rest.
 	var firstErr error
 	failedInARow := 0
-	for _, alert := range current {
+	for _, alert := range dispatcher.refusedLast(destination.ID, current) {
 		stillNews[alert.ID] = true
 		if at, found := sent[alert.ID]; found {
 			if now.Sub(at) >= refreshEvery {
@@ -225,7 +229,9 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 			continue
 		}
 		if !alerts.Paused && alerts.Send.Allows(alert.Group, alert.Problem) && destination.Gets(alert.Group) {
-			if _, err := dispatcher.Deliver(ctx, destination, alert); err != nil && !errors.Is(err, ErrNoBrowsers) {
+			_, err := dispatcher.Deliver(ctx, destination, alert)
+			if err != nil && !errors.Is(err, ErrNoBrowsers) {
+				dispatcher.noteRefused(destination.ID, alert.ID, true)
 				dispatcher.fail(destination, err, now)
 				if firstErr == nil {
 					firstErr = err
@@ -237,7 +243,12 @@ func (dispatcher *Dispatcher) send(ctx context.Context, alerts config.Alerts, de
 				continue
 			}
 			failedInARow = 0
-			dispatcher.succeed(destination, alert, now)
+			dispatcher.noteRefused(destination.ID, alert.ID, false)
+			// With no browser signed up there was nothing to send, so it
+			// isn't shown as the destination's last delivery.
+			if err == nil {
+				dispatcher.succeed(destination, alert, now)
+			}
 		}
 		if err := dispatcher.Sent.MarkAlertsSent(ctx, destination.ID, []string{alert.ID}, now); err != nil {
 			return err
@@ -338,6 +349,47 @@ func (dispatcher *Dispatcher) logger() *slog.Logger {
 		return slog.Default()
 	}
 	return dispatcher.Logger
+}
+
+// refusedLast orders alerts with the ones destination refused before at the
+// end, keeping the order otherwise.
+func (dispatcher *Dispatcher) refusedLast(destination string, alerts []Alert) []Alert {
+	dispatcher.mu.Lock()
+	refused := dispatcher.refused[destination]
+	// An alert that is no longer news needn't be remembered.
+	for id := range refused {
+		if !slices.ContainsFunc(alerts, func(alert Alert) bool { return alert.ID == id }) {
+			delete(refused, id)
+		}
+	}
+	ordered := slices.Clone(alerts)
+	slices.SortStableFunc(ordered, func(left, right Alert) int {
+		switch {
+		case refused[left.ID] == refused[right.ID]:
+			return 0
+		case refused[left.ID]:
+			return 1
+		}
+		return -1
+	})
+	dispatcher.mu.Unlock()
+	return ordered
+}
+
+func (dispatcher *Dispatcher) noteRefused(destination, alert string, refused bool) {
+	dispatcher.mu.Lock()
+	defer dispatcher.mu.Unlock()
+	if !refused {
+		delete(dispatcher.refused[destination], alert)
+		return
+	}
+	if dispatcher.refused == nil {
+		dispatcher.refused = make(map[string]map[string]bool)
+	}
+	if dispatcher.refused[destination] == nil {
+		dispatcher.refused[destination] = make(map[string]bool)
+	}
+	dispatcher.refused[destination][alert] = true
 }
 
 func (dispatcher *Dispatcher) succeed(destination config.AlertDestination, alert Alert, now time.Time) {

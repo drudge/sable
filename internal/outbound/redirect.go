@@ -13,6 +13,7 @@ var (
 	errTooManyRedirects  = errors.New("stopped after too many redirects")
 	errRedirectDowngrade = errors.New("refused a redirect from HTTPS to plain HTTP")
 	errRedirectUserinfo  = errors.New("refused a redirect to a URL carrying credentials")
+	errRedirectBody      = errors.New("refused to resend a request body to another host")
 )
 
 // redirectHeaders are the request headers that may follow a redirect to
@@ -49,6 +50,11 @@ func CheckRedirect(request *http.Request, via []*http.Request) error {
 	}
 	request.Header.Del("Referer")
 	if len(via) > 0 && request.URL.Host != via[0].URL.Host {
+		// A 307 or 308 keeps the method and body, and a body can be the
+		// secret itself: an OIDC client_secret, a Pushover token.
+		if request.Method != http.MethodGet && request.Method != http.MethodHead {
+			return errRedirectBody
+		}
 		for name := range request.Header {
 			if !redirectHeaders[http.CanonicalHeaderKey(name)] {
 				request.Header.Del(name)

@@ -257,7 +257,9 @@ func (server *Server) zoneDS(writer http.ResponseWriter, request *http.Request) 
 		return
 	}
 	if !server.authorizeZoneRequest(request, auth.PermissionZonesExport, *zone) {
-		http.Error(writer, "permission denied", http.StatusForbidden)
+		// The same answer as a zone that doesn't exist, so a scoped
+		// account can't list other zones by probing names.
+		http.Error(writer, "zone was not found", http.StatusNotFound)
 		return
 	}
 	if requestedKeyTag == 0 && server.dnssec != nil && zone.DNSSEC {
@@ -302,7 +304,9 @@ func (server *Server) zoneDNSSECStatus(writer http.ResponseWriter, request *http
 		return
 	}
 	if !server.authorizeZoneRequest(request, auth.PermissionZonesRead, *zone) {
-		apiError(writer, http.StatusForbidden, "permission denied")
+		// The same answer as a zone that doesn't exist, so a scoped
+		// account can't list other zones by probing names.
+		apiError(writer, http.StatusNotFound, "zone was not found")
 		return
 	}
 	if !zone.DNSSEC || server.dnssec == nil {
