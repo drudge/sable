@@ -234,17 +234,17 @@ type Service struct {
 	// snapshotUnreadable is set when startup could not open the state
 	// snapshot, so the next publish writes it again. Guarded by mu.
 	snapshotUnreadable bool
-	signingKey                     ed25519.PrivateKey
-	signingPublic                  string
-	version                        string
-	startedAt                      time.Time
-	manifest                       *manifest
-	revocations                    []revokedCluster
-	httpClient                     *http.Client
-	baseHTTPClient                 *http.Client
-	replicator                     StateReplicator
-	joining                        bool
-	telemetry                      map[string]nodeTelemetry
+	signingKey         ed25519.PrivateKey
+	signingPublic      string
+	version            string
+	startedAt          time.Time
+	manifest           *manifest
+	revocations        []revokedCluster
+	httpClient         *http.Client
+	baseHTTPClient     *http.Client
+	replicator         StateReplicator
+	joining            bool
+	telemetry          map[string]nodeTelemetry
 	// clockRefused is the last authentic heartbeat refused for its clock,
 	// by member; primaryClockRefusedAt is when the primary last refused this
 	// replica's for the same reason. Either keeps the node shown as up.
