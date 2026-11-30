@@ -160,7 +160,9 @@ func (process *process) loadConfiguration(ctx context.Context, configurationPath
 	} else if recovered {
 		process.logger.Warn("recovered deployment after an interrupted restore")
 	}
-	if applied, applyErr := applyStagedRestore(ctx, absoluteConfigurationPath); applyErr != nil {
+	if applied, applyErr := applyStagedRestore(ctx, absoluteConfigurationPath); errors.Is(applyErr, errStagedRestoreAbandoned) {
+		process.logger.Error("discarded an interrupted staged restore", "error", applyErr)
+	} else if applyErr != nil {
 		return fmt.Errorf("apply staged restore: %w", applyErr)
 	} else if applied {
 		process.logger.Warn("applied staged deployment restore")

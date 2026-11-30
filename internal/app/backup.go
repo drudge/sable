@@ -619,6 +619,7 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 	certificatePath, privateKeyPath := configuration.EncryptedDNSCertificatePaths(baseDirectory)
 	acmeDirectory := resolveConfigured(baseDirectory, configuration.EncryptedDNS.ACME.StorageDirectory)
 	written := 0
+	acmeWritten := map[string]struct{}{}
 	for _, file := range archive.SectionFiles(backup.SectionCertificates) {
 		var destination string
 		switch {
@@ -635,6 +636,7 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 				return written, err
 			}
 			destination = relative
+			acmeWritten[destination] = struct{}{}
 		default:
 			continue
 		}
@@ -646,6 +648,9 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 		}
 		written++
 	}
+	if err := pruneRestoredTree(acmeDirectory, acmeWritten, protectedRestorePaths(configuration, baseDirectory)); err != nil {
+		return written, err
+	}
 	return written, nil
 }
 
@@ -653,6 +658,7 @@ func restoreCluster(archive backup.Archive, configuration config.Config, baseDir
 	dataDirectory := configuration.ClusterDataPath(baseDirectory)
 	trustPath := configuration.ClusterTrustAnchorPath(baseDirectory)
 	written := 0
+	dataWritten := map[string]struct{}{}
 	for _, file := range archive.SectionFiles(backup.SectionCluster) {
 		var destination string
 		switch {
@@ -667,6 +673,7 @@ func restoreCluster(archive backup.Archive, configuration config.Config, baseDir
 				return written, err
 			}
 			destination = joined
+			dataWritten[destination] = struct{}{}
 		default:
 			continue
 		}
@@ -678,7 +685,74 @@ func restoreCluster(archive backup.Archive, configuration config.Config, baseDir
 		}
 		written++
 	}
+	if trustPath != "" {
+		dataWritten[trustPath] = struct{}{}
+	}
+	if err := pruneRestoredTree(dataDirectory, dataWritten, protectedRestorePaths(configuration, baseDirectory)); err != nil {
+		return written, err
+	}
 	return written, nil
+}
+
+// pruneRestoredTree removes the regular files under directory that a restore
+// did not write, the same files captureTree would have recorded. Without it a
+// restore, or the rollback of a failed one, left the node's old cluster state
+// and certificates mixed in with the archive's. A directory holding any of the
+// protected paths is left alone: a data directory pointed at the configuration
+// directory or the database's must never lose those.
+func pruneRestoredTree(directory string, written map[string]struct{}, protected []string) error {
+	if directory == "" {
+		return nil
+	}
+	directory = filepath.Clean(directory)
+	for _, candidate := range protected {
+		candidate = filepath.Clean(candidate)
+		if candidate == directory || strings.HasPrefix(candidate, directory+string(os.PathSeparator)) {
+			return nil
+		}
+	}
+	err := filepath.WalkDir(directory, func(current string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		if _, kept := written[current]; kept {
+			return nil
+		}
+		if err := os.Remove(current); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("remove stale files from %s: %w", directory, err)
+	}
+	return nil
+}
+
+// protectedRestorePaths names what pruning a restored directory must never
+// delete: the configuration directory itself, the secret key, the backup
+// directory, and a SQLite database file.
+func protectedRestorePaths(configuration config.Config, baseDirectory string) []string {
+	protected := []string{baseDirectory}
+	for _, candidate := range []string{
+		configuration.SecuritySecretKeyPath(baseDirectory),
+		configuration.BackupDirectoryPath(baseDirectory),
+	} {
+		if candidate != "" {
+			protected = append(protected, candidate)
+		}
+	}
+	dsn := configuration.Database.DSN
+	if configuration.Database.Driver == "sqlite" && dsn != "" && dsn != ":memory:" && !strings.HasPrefix(dsn, "file:") {
+		protected = append(protected, resolveConfigured(baseDirectory, dsn))
+	}
+	return protected
 }
 
 // replaceConfiguration writes the restored configuration and keeps the file it
