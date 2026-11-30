@@ -231,6 +231,9 @@ type Service struct {
 	trustAnchorPEM                 []byte
 	localTrustAnchorPEM            []byte
 	sealer                         Sealer
+	// snapshotUnreadable is set when startup could not open the state
+	// snapshot, so the next publish writes it again. Guarded by mu.
+	snapshotUnreadable bool
 	signingKey                     ed25519.PrivateKey
 	signingPublic                  string
 	version                        string
@@ -347,7 +350,7 @@ func Open(options Options) (*Service, error) {
 		return nil, err
 	}
 	baseHTTPClient = faultinject.HTTPClient(baseHTTPClient)
-	signingKey, err := loadOrCreateSigningKey(options.DataDirectory, options.Sealer)
+	signingKey, err := loadOrCreateSigningKey(options.DataDirectory, options.Sealer, options.Logger)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +396,14 @@ func Open(options Options) (*Service, error) {
 	}
 	if service.manifest != nil && service.manifest.StateDigest != "" {
 		if _, err := readStateSnapshot(service.directory, service.manifest.StateDigest, service.sealer); err != nil {
-			return nil, err
+			// Typically a restore from a host with another vault key. The
+			// snapshot is only a copy: a replica fetches the state again
+			// from the primary, and a primary writes it again on its next
+			// publish. Refusing to start over it left the node unusable.
+			service.snapshotUnreadable = true
+			if service.logger != nil {
+				service.logger.Warn("cluster state snapshot cannot be opened; it is fetched or written again", "error", err)
+			}
 		}
 	}
 	return service, nil
