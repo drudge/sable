@@ -251,7 +251,7 @@ func TestNSEC3CoverExcludesTheOwnerHashAndUnknownAlgorithms(t *testing.T) {
 	if !record.Cover("big.oisd.nl.") {
 		t.Skip("miekg/dns no longer counts the owner hash as covered")
 	}
-	if coversNSEC3Name([]dns.RR{record}, "big.oisd.nl.") {
+	if coversNSEC3Name([]dns.RR{record}, "big.oisd.nl.", true) {
 		t.Fatal("an NSEC3 matching the name covered it")
 	}
 	unknown := *record
@@ -262,7 +262,7 @@ func TestNSEC3CoverExcludesTheOwnerHashAndUnknownAlgorithms(t *testing.T) {
 	if !unknown.Cover("big.oisd.nl.") {
 		t.Fatal("miekg/dns no longer hashes unknown algorithms to an empty name; drop this case")
 	}
-	if coversNSEC3Name([]dns.RR{&unknown}, "big.oisd.nl.") {
+	if coversNSEC3Name([]dns.RR{&unknown}, "big.oisd.nl.", true) {
 		t.Fatal("an NSEC3 with an unknown hash algorithm covered a name")
 	}
 }
@@ -339,13 +339,13 @@ func TestNSEC3ProvesWildcardNoData(t *testing.T) {
 		cover("macworld.go-vip.demo."),
 		nsec3(hash("*.go-vip.demo."), hash("*.go-vip.demo."), dns.TypeA, dns.TypeAAAA),
 	}
-	if !provesNoData(records, "macworld.go-vip.demo.", dns.TypeHTTPS) {
+	if !provesNoData(records, "macworld.go-vip.demo.", dns.TypeHTTPS, false) {
 		t.Fatal("the NSEC3 wildcard NODATA proof didn't prove NODATA")
 	}
-	if provesNoData(records, "macworld.go-vip.demo.", dns.TypeA) {
+	if provesNoData(records, "macworld.go-vip.demo.", dns.TypeA, false) {
 		t.Fatal("a wildcard with the type proved NODATA")
 	}
-	if provesNoData(records[1:], "macworld.go-vip.demo.", dns.TypeHTTPS) {
+	if provesNoData(records[1:], "macworld.go-vip.demo.", dns.TypeHTTPS, false) {
 		t.Fatal("NODATA was proved without the closest encloser")
 	}
 }
