@@ -343,9 +343,9 @@ refuses the probe and isn't told to step down.
   also replaces the cluster's shared status key, so the removed server can no
   longer sign as anyone. Every node signs its heartbeats with its own key as
   well, and once a member has a key on file nothing else speaks for it. A
-  member still on a release before node keys keeps working with the old status
-  key for two minutes after a removal, which is long enough to pick up the new
-  one.
+  member still on a release before node keys can't be told apart from the
+  removed server after a removal, so it has to join the cluster again. Upgrade
+  every member before removing one when you can.
 - **Leave Cluster** runs on a replica. It stops synchronization and keeps the
   node's current DNS data as a standalone deployment. Remove the stale member
   from the primary separately.
