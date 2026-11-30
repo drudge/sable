@@ -268,7 +268,9 @@ func (validator *dnssecValidator) validate(
 	// the whole answer insecure. The signed part still has to be what its zone
 	// really holds: a wildcard CNAME replayed over a name that exists, pointing
 	// into an unsigned zone, would otherwise pass as merely insecure.
-	if err := validateWildcardExpansions(response, signers); err != nil {
+	if err := validateWildcardExpansions(response, signers); errors.Is(err, errOptOutDenial) {
+		return validationInsecure, nil
+	} else if err != nil {
 		return validationBogus, err
 	}
 	if chainInsecure {
@@ -785,10 +787,16 @@ func (validator *dnssecValidator) cacheExpiration(response *dns.Msg) time.Time {
 			}
 		}
 	}
+	ttl = min(ttl, 3600)
+	// A zone's state is only as good as the signatures behind it, the same
+	// clamp the response cache applies.
+	if remaining, signed := signatureLifetime(response, validator.now()); signed {
+		ttl = min(ttl, remaining)
+	}
 	if ttl == 0 {
 		ttl = 1
 	}
-	return validator.now().Add(time.Duration(min(ttl, uint32(3600))) * time.Second)
+	return validator.now().Add(time.Duration(ttl) * time.Second)
 }
 
 func findRRSet(records []dns.RR, owner string, recordType uint16) ([]dns.RR, []*dns.RRSIG) {
@@ -1055,6 +1063,11 @@ func validateWildcardExpansions(response *dns.Msg, signers map[validationRRSetKe
 			continue
 		}
 		owner := normalizeFQDN(signature.Hdr.Name)
+		if _, verified := signers[validationRRSetKey{owner: owner, recordType: signature.TypeCovered, class: signature.Hdr.Class}]; !verified {
+			// An RRSIG on an RRset no chain verified, such as one an
+			// unsigned zone carries anyway, says nothing about wildcards.
+			continue
+		}
 		closest := suffixDNSLabels(owner, int(signature.Labels))
 		proofs := zoneDenialProofs(response.Ns, signers, normalizeFQDN(signature.SignerName))
 		if !provesWildcardExpansion(proofs, owner, closest, false) {

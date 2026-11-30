@@ -274,3 +274,22 @@ func TestDNSSECValidatorTreatsAnOptOutNameErrorAsInsecure(t *testing.T) {
 		t.Fatalf("honest validate() = %v, %v; want secure", state, err)
 	}
 }
+
+// Gemini's third review: the validator kept a zone's state for up to the
+// response's TTL even when its signatures ran out sooner. The response cache
+// was already clamped to them.
+func TestValidatorZoneStateExpiresWithItsSignatures(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	validator := &dnssecValidator{now: func() time.Time { return now }}
+	response := new(dns.Msg)
+	response.Ns = []dns.RR{
+		validatorSOA("demo."),
+		&dns.RRSIG{Hdr: dns.RR_Header{Name: "demo.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 3600},
+			TypeCovered: dns.TypeSOA, Expiration: uint32(now.Add(90 * time.Second).Unix())},
+	}
+	response.Ns[0].Header().Ttl = 3600
+	if got, want := validator.cacheExpiration(response), now.Add(90*time.Second); !got.Equal(want) {
+		t.Fatalf("cacheExpiration() = %v; want %v", got, want)
+	}
+}
