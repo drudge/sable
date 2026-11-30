@@ -224,7 +224,9 @@ func (zone *authoritativeZone) nsec3Covering(name string, now time.Time) dns.RR 
 		if !record.expiresAt.IsZero() && !record.expiresAt.After(now) {
 			continue
 		}
-		if nsec3, ok := record.record.(*dns.NSEC3); ok && nsec3.Cover(name) {
+		// Cover counts the owner's own hash as covered; that record
+		// matches the name, which proves it exists, not that it doesn't.
+		if nsec3, ok := record.record.(*dns.NSEC3); ok && nsec3.Cover(name) && !nsec3.Match(name) {
 			return nsec3
 		}
 	}
