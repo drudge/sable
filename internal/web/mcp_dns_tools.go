@@ -14,6 +14,7 @@ import (
 	"github.com/drudge/sable/internal/auth"
 	"github.com/drudge/sable/internal/dnsserver"
 	"github.com/drudge/sable/internal/querylog"
+	zonemodel "github.com/drudge/sable/internal/zone"
 )
 
 type mcpLookupResolver interface {
@@ -204,6 +205,12 @@ func (server *Server) mcpLookup(request *http.Request, arguments json.RawMessage
 	if !ok {
 		return nil, errors.New("lookups are unavailable on this server")
 	}
+	// A lookup answers from Sable's own zones, so a token scoped to some
+	// zones must not read the others' records through it.
+	if zone, found := server.answeringZone(strings.TrimSuffix(name, ".")); found &&
+		!server.authorizeZoneRequest(request, auth.PermissionZonesRead, zone) {
+		return nil, fmt.Errorf("%s is in a zone this token cannot read", strings.TrimSuffix(name, "."))
+	}
 	result, err := resolver.Lookup(name, qtype)
 	if err != nil {
 		return nil, err
@@ -299,21 +306,30 @@ func (server *Server) mcpCheckDomain(request *http.Request, arguments json.RawMe
 // servingZone names the enabled zone that answers a domain before blocking
 // is consulted. A zone the operator or token cannot read is not named.
 func (server *Server) servingZone(request *http.Request, domain string) string {
-	best := ""
+	zone, found := server.answeringZone(domain)
+	if !found || !server.authorizeZoneRequest(request, auth.PermissionZonesRead, zone) {
+		return ""
+	}
+	return zone.Name
+}
+
+// answeringZone finds the enabled zone that answers domain itself: the most
+// specific primary, secondary or alias zone that holds it. Forwarder and stub
+// zones send queries on, so they never answer from records of their own.
+func (server *Server) answeringZone(domain string) (zonemodel.Zone, bool) {
+	var best zonemodel.Zone
+	found := false
 	for _, current := range server.zones.Current().Zones {
-		// Forwarder and stub zones send queries on, so blocking still applies.
-		if current.Disabled || len(current.Name) <= len(best) ||
+		if current.Disabled || (found && len(current.Name) <= len(best.Name)) ||
 			(current.Type != "primary" && current.Type != "secondary" && current.Type != "alias") {
 			continue
 		}
 		if domain != current.Name && !strings.HasSuffix(domain, "."+current.Name) {
 			continue
 		}
-		if server.authorizeZoneRequest(request, auth.PermissionZonesRead, current) {
-			best = current.Name
-		}
+		best, found = current, true
 	}
-	return best
+	return best, found
 }
 
 func (server *Server) mcpAllowDomain(request *http.Request, arguments json.RawMessage) (any, error) {
