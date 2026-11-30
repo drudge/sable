@@ -252,7 +252,7 @@ func (service *Service) Login(
 	username, password, clientIP, userAgent string,
 ) (Credentials, error) {
 	normalized, normalizeErr := normalizeUsername(username)
-	key := strings.ToLower(strings.TrimSpace(username)) + "\x00" + clientIP
+	key := loginLimiterKey(username, clientIP)
 	now := service.now()
 	if !service.limiter.allow(key, now) {
 		if service.limiter.refuse(key, now) {
@@ -540,4 +540,13 @@ func randomToken(prefix string) (string, error) {
 func tokenHash(token string) string {
 	hash := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(hash[:])
+}
+
+// loginLimiterKey names a username and client pair for the login limiter. The
+// username is hashed so a key's size doesn't depend on what was typed: the
+// limiter holds thousands of keys, and each could otherwise be as long as a
+// request body.
+func loginLimiterKey(username, clientIP string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(username))))
+	return string(sum[:]) + "\x00" + clientIP
 }
