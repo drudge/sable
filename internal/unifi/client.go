@@ -137,13 +137,26 @@ func New(options Options) (*Client, error) {
 			Transport: &http.Transport{
 				TLSClientConfig:     tlsConfig,
 				MaxIdleConnsPerHost: 4,
+				// The client lives from one sync to the next, so a connection
+				// idle longer than the gap between them is let go.
+				IdleConnTimeout:     90 * time.Second,
+				TLSHandshakeTimeout: 10 * time.Second,
 			},
 		},
 	}, nil
 }
 
+// Close lets go of the client's idle connections. The client still works
+// afterwards, opening new ones as it needs them.
+func (client *Client) Close() { client.http.CloseIdleConnections() }
+
 // Inventory reads the networks, reservations, and active clients in one pass.
+// A client is kept from one sync to the next, so each pass may log in once
+// more: the session from the last one may have expired since.
 func (client *Client) Inventory(ctx context.Context) (Inventory, error) {
+	client.mu.Lock()
+	client.loginAttempt = false
+	client.mu.Unlock()
 	networks, err := client.networks(ctx)
 	if err != nil {
 		return Inventory{}, err
@@ -605,8 +618,8 @@ func (client *Client) do(ctx context.Context, endpoint string) (*http.Response, 
 	return response, nil
 }
 
-// login establishes a local-account session. It runs at most once per client
-// so a genuinely bad password fails instead of looping.
+// login establishes a local-account session. It runs at most once per
+// Inventory pass so a genuinely bad password fails instead of looping.
 func (client *Client) login(ctx context.Context) error {
 	client.mu.Lock()
 	if client.loginAttempt {

@@ -96,9 +96,10 @@ func (store *Store) ServerLogEntries(ctx context.Context, query serverlog.Query)
 	// persisted view answers the same query the live buffer does, where a
 	// search matches an attribute key or value as readily as the message.
 	if value := strings.TrimSpace(query.Search); value != "" {
-		pattern := "%" + strings.ToLower(value) + "%"
+		pattern := "%" + escapeLike(strings.ToLower(value)) + "%"
 		addCondition(
-			"(LOWER(message) LIKE "+store.placeholder(len(arguments)+1)+" OR LOWER(attributes) LIKE "+store.placeholder(len(arguments)+2)+")",
+			"(LOWER(message) LIKE "+store.placeholder(len(arguments)+1)+` ESCAPE '\'`+
+				" OR LOWER(attributes) LIKE "+store.placeholder(len(arguments)+2)+` ESCAPE '\'`+")",
 			pattern, pattern,
 		)
 	}

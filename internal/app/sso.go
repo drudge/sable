@@ -14,6 +14,7 @@ import (
 	"github.com/drudge/sable/internal/auth"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/oidc"
+	"github.com/drudge/sable/internal/outbound"
 	"github.com/drudge/sable/internal/version"
 	"github.com/drudge/sable/internal/web"
 )
@@ -45,6 +46,9 @@ type ssoService struct {
 	auth    federatedAuthenticator
 	logger  *slog.Logger
 	client  *http.Client
+	// pictures fetches profile pictures, whose URL the identity may have set
+	// for itself, so it cannot reach this host.
+	pictures *http.Client
 
 	mutex         sync.Mutex
 	provider      *oidc.Provider
@@ -59,12 +63,16 @@ func newSSOService(
 	secrets *oidcSecretStore,
 	authentication federatedAuthenticator,
 	logger *slog.Logger,
+	resolver outbound.Resolver,
 ) *ssoService {
 	return &ssoService{
 		config: manager, secrets: secrets, auth: authentication, logger: logger,
 		// A sign-in that hangs holds a browser tab and a request goroutine, so
 		// the provider gets a bounded window rather than the default of none.
-		client: &http.Client{Timeout: 15 * time.Second},
+		// The provider itself may run on this host while it is being tried
+		// out, and requireSecureURL allows plain HTTP only there.
+		client:   outbound.HTTPClient(resolver, 15*time.Second, outbound.Anywhere),
+		pictures: outbound.HTTPClient(resolver, avatarFetchTimeout, outbound.LocalNetwork),
 	}
 }
 
@@ -135,6 +143,7 @@ func (service *ssoService) resolveProvider(ctx context.Context) (*oidc.Provider,
 		ClockSkew:         settings.ClockSkew.Duration,
 		DiscoveryInterval: settings.DiscoveryInterval.Duration,
 		HTTPClient:        service.client,
+		PictureClient:     service.pictures,
 		UserAgent:         "sable/" + version.Release,
 	})
 	service.provider, service.builtFor, service.builtKey, service.buildErr = built, settings, secret, buildErr
@@ -363,6 +372,14 @@ func (service *ssoService) Save(ctx context.Context, settings config.OIDC, secre
 		return fmt.Errorf("save single sign-on settings: %w", err)
 	}
 	return nil
+}
+
+// SetEnabled turns single sign-on on or off and leaves every other setting as
+// it is saved. Enabling still needs a stored client secret, as Save does.
+func (service *ssoService) SetEnabled(ctx context.Context, enabled bool) error {
+	settings := service.settings()
+	settings.Enabled = enabled
+	return service.Save(ctx, settings, "")
 }
 
 // Remove forgets the provider entirely, including its secret. Existing links

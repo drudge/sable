@@ -3255,8 +3255,26 @@
 	  input.focus();
 	});
 
+	// One window scroll listener serves every live log panel. Each panel used
+	// to add its own and only removed it on a later scroll, so a page that sat
+	// still while refreshes replaced the panel piled up listeners for panels
+	// long gone.
+	const logPanelPageScrolls = new Map();
+	window.addEventListener("scroll", () => {
+	  for (const [panel, onScroll] of logPanelPageScrolls) {
+		if (document.contains(panel)) onScroll();
+		else logPanelPageScrolls.delete(panel);
+	  }
+	}, {passive: true});
+	const forgetDetachedLogPanels = () => {
+	  for (const panel of logPanelPageScrolls.keys()) {
+		if (!document.contains(panel)) logPanelPageScrolls.delete(panel);
+	  }
+	};
+
 	const setupLogLivePanel = (panel) => {
 	  if (!panel || panel.dataset.logLiveReady === "true") return;
+	  forgetDetachedLogPanels();
 	  panel.dataset.logLiveReady = "true";
 	  let timer = null;
 	  let requestInFlight = false;
@@ -3352,11 +3370,7 @@
 		document.activeElement?.blur();
 	  });
 	  panel.addEventListener("scroll", catchUpAtTop, {capture: true, passive: true});
-	  const onPageScroll = () => {
-		if (document.contains(panel)) catchUpAtTop();
-		else window.removeEventListener("scroll", onPageScroll);
-	  };
-	  window.addEventListener("scroll", onPageScroll, {passive: true});
+	  logPanelPageScrolls.set(panel, catchUpAtTop);
 	  panel.addEventListener("htmx:before:swap", (event) => {
 		const ctx = event.detail?.ctx;
 		if (!ctx?.sableLiveRefresh) return;
@@ -4738,7 +4752,10 @@
 		root.classList.remove("modal-scroll-lock");
 		root.style.removeProperty("--modal-scroll-top");
 		window.scrollTo({ left: x, top: y, behavior: "instant" });
-	  }).observe(document.body, { attributes: true, attributeFilter: ["open"], subtree: true });
+	  // childList too: htmx can swap out a dialog that is still open, or swap
+	  // one in already open, and neither touches the open attribute. Without
+	  // it the lock stayed on and the page could not scroll.
+	  }).observe(document.body, { attributes: true, attributeFilter: ["open"], childList: true, subtree: true });
 	})();
 
 	// The page behind a modal stays put under a finger. The stylesheet's

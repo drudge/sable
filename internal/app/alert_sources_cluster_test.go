@@ -566,6 +566,7 @@ func (transport primaryTransport) RoundTrip(request *http.Request) (*http.Respon
 		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
 			return nil, err
 		}
+		input.SigningKey = cluster.JoinSigningKeyFrom(request.Header)
 		configuration, err := transport.primary.Enroll(request.Context(), input)
 		status, body = http.StatusCreated, configuration
 		if err != nil {
@@ -578,7 +579,7 @@ func (transport primaryTransport) RoundTrip(request *http.Request) (*http.Respon
 		if err := decoder.Decode(&heartbeat); err != nil {
 			return nil, err
 		}
-		configuration, err := transport.primary.Synchronize(request.Context(), heartbeat, request.Header.Get("X-Sable-Cluster-Signature"))
+		configuration, err := transport.primary.SynchronizeWithProof(request.Context(), heartbeat, cluster.HeartbeatProofFrom(request.Header))
 		body = configuration
 		if err != nil {
 			status, body = http.StatusUnauthorized, map[string]string{"error": err.Error()}

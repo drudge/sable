@@ -107,8 +107,9 @@ type clusterRuntimeConfiguration struct {
 	// of silently freezing the records it inherited.
 	UniFi config.UniFi `toml:"unifi"`
 	// UniFiCredentials ride beside the settings and are banked in the receiving
-	// node's vault, the same way TSIG secrets are. Neither side keeps them on
-	// disk in the clear.
+	// node's vault, the same way TSIG secrets are. The snapshot each node keeps
+	// on disk is sealed with its vault key (cluster.Options.Sealer), so neither
+	// side keeps them in the clear.
 	UniFiCredentials unifi.Credentials `toml:"unifi_credentials"`
 	// Dynamic DNS follows the writable primary. Every configured provider
 	// credential travels with the settings so a promoted replica can immediately

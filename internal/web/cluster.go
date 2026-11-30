@@ -33,7 +33,7 @@ type clusterController interface {
 	Promote(context.Context, string) error
 	Remove(context.Context, string) error
 	Leave(context.Context) error
-	Synchronize(context.Context, cluster.Heartbeat, string) (cluster.SyncConfiguration, error)
+	SynchronizeWithProof(context.Context, cluster.Heartbeat, cluster.HeartbeatProof) (cluster.SyncConfiguration, error)
 	Delete(context.Context) error
 }
 
@@ -591,6 +591,7 @@ func (server *Server) enrollClusterNodeAPI(writer http.ResponseWriter, request *
 		apiError(writer, http.StatusBadRequest, "invalid cluster enrollment request")
 		return
 	}
+	input.SigningKey = cluster.JoinSigningKeyFrom(request.Header)
 	configuration, err := server.cluster.Enroll(request.Context(), input)
 	if err != nil {
 		server.logger.Warn("enroll cluster replica", "node_id", input.NodeID, "client", requestClientIP(request), "error", err)
@@ -612,7 +613,7 @@ func (server *Server) clusterSyncAPI(writer http.ResponseWriter, request *http.R
 		apiError(writer, http.StatusBadRequest, "invalid cluster synchronization request")
 		return
 	}
-	configuration, err := server.cluster.Synchronize(request.Context(), heartbeat, request.Header.Get("X-Sable-Cluster-Signature"))
+	configuration, err := server.cluster.SynchronizeWithProof(request.Context(), heartbeat, cluster.HeartbeatProofFrom(request.Header))
 	if err != nil {
 		if errors.Is(err, cluster.ErrNodeRemoved) {
 			apiError(writer, http.StatusGone, err.Error())

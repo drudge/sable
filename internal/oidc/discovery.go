@@ -111,6 +111,12 @@ func (cache *discoveryCache) fetch(ctx context.Context) (Metadata, error) {
 			return Metadata{}, err
 		}
 	}
+	// Signing out sends the browser to the end-session endpoint, so one that
+	// is not https (a javascript: URL, say) counts as no logout support
+	// rather than as somewhere to send an administrator.
+	if metadata.EndSessionEndpoint != "" && requireSecureURL(metadata.EndSessionEndpoint) != nil {
+		metadata.EndSessionEndpoint = ""
+	}
 	return metadata, nil
 }
 
