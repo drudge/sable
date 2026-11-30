@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/drudge/sable/internal/outbound"
 )
 
 const maximumDownloadedListBytes = 128 << 20
@@ -66,15 +68,10 @@ var ErrAbuseCHKeyHost = errors.New("the abuse.ch Auth-Key is only sent to https:
 func NewUpdater(baseDirectory string) *Updater {
 	return &Updater{
 		baseDirectory: baseDirectory,
-		client: &http.Client{
-			Timeout: 45 * time.Second,
-			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-				if len(via) >= 5 {
-					return errors.New("too many redirects")
-				}
-				return nil
-			},
-		},
+		// Some list URLs carry the abuse.ch Auth-Key in their path, and the
+		// shared redirect policy is what keeps a redirect from handing that
+		// URL on as a Referer.
+		client: &http.Client{Timeout: 45 * time.Second, CheckRedirect: outbound.CheckRedirect},
 		wake:   make(chan struct{}, 1),
 		health: newHealthTracker(),
 		now:    time.Now,
