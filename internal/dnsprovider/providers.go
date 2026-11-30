@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/drudge/sable/internal/outbound"
 )
 
 // Provider performs the provider-specific DNS operations needed by Sable.
@@ -128,7 +130,7 @@ func New(name string, credentials Credentials) (Provider, error) {
 	if err := ValidateCredentials(name, credentials); err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: outbound.CheckRedirect}
 	baseURL := providerAPIs[name]
 	switch name {
 	case "cloudflare":
