@@ -8286,7 +8286,7 @@ func SSOWizardReviewStep(wizard SSOWizardView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 620, "</strong> <span>Sable only accepts a sign-in from the issuer an account was linked with. Keep the links if this is the same provider at a new address. Clear the box if it is a different provider; those accounts then need another way in until someone links them again.</span> <label class=\"checkbox\"><input type=\"checkbox\" name=\"sso_keep_links\" value=\"true\" checked><span>Keep their sign-ins with this provider</span></label></div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 620, "</strong> <span>Sable only accepts a sign-in from the issuer an account was linked with. Tick the box only if this is the same provider at a new address. Left clear, as it should be for a different provider, those accounts need another way in until someone links them again.</span> <label class=\"checkbox\"><input type=\"checkbox\" name=\"sso_keep_links\" value=\"true\"><span>Keep their sign-ins with this provider</span></label></div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

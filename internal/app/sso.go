@@ -40,7 +40,13 @@ type federatedAuthenticator interface {
 type identityLinks interface {
 	IdentitiesUnderOtherIssuers(context.Context, string, string) (int, error)
 	MoveIdentitiesToIssuer(context.Context, string, string) (int, error)
+	BindUnboundIdentities(context.Context, string, string) (int, error)
 }
+
+// unknownIssuer is recorded on a link made before Sable kept issuers when the
+// provider changes and nothing says which issuer made it. It matches no real
+// issuer, so the link waits for an operator to move or remake it.
+const unknownIssuer = "unknown:"
 
 // ssoService turns the [oidc] configuration section plus the client secret in
 // the vault into a working relying party, and rebuilds it whenever either one
@@ -375,6 +381,9 @@ func (service *ssoService) Save(ctx context.Context, settings config.OIDC, secre
 			return err
 		}
 	}
+	if err := service.bindLegacyLinks(ctx, service.settings().Issuer, settings.Issuer); err != nil {
+		return err
+	}
 	if err := service.config.Update(ctx, func(current *config.Config) error {
 		current.OIDC = settings
 		return nil
@@ -382,6 +391,40 @@ func (service *ssoService) Save(ctx context.Context, settings config.OIDC, secre
 		return fmt.Errorf("save single sign-on settings: %w", err)
 	}
 	return nil
+}
+
+// bindLegacyLinks holds links made before Sable kept issuers to the issuer
+// they came from when the issuer changes from previous to next. The first
+// sign-in would otherwise bind them to next, a different provider whose
+// subjects are different people. With no previous issuer they get one that
+// matches nothing. Moving the links afterwards still re-homes them.
+func (service *ssoService) bindLegacyLinks(ctx context.Context, previous, next string) error {
+	previous, next = oidc.NormalizeIssuer(previous), oidc.NormalizeIssuer(next)
+	if service.links == nil || auth.SameIssuer(previous, next) {
+		return nil
+	}
+	if previous == "" {
+		previous = unknownIssuer
+	}
+	if _, err := service.links.BindUnboundIdentities(ctx, ssoProviderKey, previous); err != nil {
+		return fmt.Errorf("hold single sign-on links to their issuer: %w", err)
+	}
+	return nil
+}
+
+// BindLegacyLinks records the configured issuer on links made before Sable
+// kept one. It runs at startup, when every such link can only have come from
+// the provider configured now.
+func (service *ssoService) BindLegacyLinks(ctx context.Context) {
+	issuer := oidc.NormalizeIssuer(service.settings().Issuer)
+	if service.links == nil || issuer == "" {
+		return
+	}
+	if bound, err := service.links.BindUnboundIdentities(ctx, ssoProviderKey, issuer); err != nil {
+		service.logger.Warn("record the issuer on single sign-on links", "error", err)
+	} else if bound > 0 {
+		service.logger.Info("recorded the issuer on single sign-on links made before Sable kept one", "links", bound, "issuer", issuer)
+	}
 }
 
 // StrandedLinks counts the accounts linked under an issuer other than the
