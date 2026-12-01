@@ -309,27 +309,14 @@ func (store *Store) compactBuckets(ctx context.Context, tier rollupTier, start, 
 // it locks the floor row with FOR UPDATE so READ COMMITTED compaction, resum,
 // and prune transactions cannot overlap and resurrect pruned buckets.
 func (store *Store) lockTierFloor(ctx context.Context, transaction *sql.Tx, key string) (time.Time, error) {
-	if store.driver != "postgres" {
-		return store.metaMoment(ctx, transaction, key)
-	}
-	if _, err := store.setMetaIfAbsent(ctx, transaction, key, ""); err != nil {
-		return time.Time{}, fmt.Errorf("initialize %s: %w", key, err)
-	}
-	var raw string
-	err := transaction.QueryRowContext(ctx,
-		"SELECT value FROM sable_metadata WHERE key = "+store.placeholder(1)+" FOR UPDATE", key,
-	).Scan(&raw)
+	raw, found, err := store.lockMeta(ctx, transaction, key)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("lock %s: %w", key, err)
 	}
-	if raw == "" {
+	if !found {
 		return time.Time{}, nil
 	}
-	moment, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
-	}
-	return moment.UTC(), nil
+	return parseMetaMoment(key, raw)
 }
 
 // metaMoment reads a time kept in sable_metadata, the zero time when unset.
@@ -338,7 +325,14 @@ func (store *Store) metaMoment(ctx context.Context, executor metadataExecutor, k
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
 	}
-	if !found || raw == "" {
+	if !found {
+		return time.Time{}, nil
+	}
+	return parseMetaMoment(key, raw)
+}
+
+func parseMetaMoment(key, raw string) (time.Time, error) {
+	if raw == "" {
 		return time.Time{}, nil
 	}
 	moment, err := time.Parse(time.RFC3339Nano, raw)

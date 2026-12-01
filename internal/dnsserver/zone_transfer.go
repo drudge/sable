@@ -445,7 +445,7 @@ func zoneRecordsToRR(zoneName string, records []ZoneRecord) ([]dns.RR, *dns.SOA,
 		if record.Disabled || (!record.ExpiresAt.IsZero() && !record.ExpiresAt.After(time.Now())) {
 			continue
 		}
-		owner, err := authoritativeOwner(zoneName, record.Name)
+		owner, err := AuthoritativeOwner(zoneName, record.Name)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -31,6 +31,26 @@ func (store *Store) getMeta(ctx context.Context, executor metadataExecutor, key 
 	return value, true, nil
 }
 
+// lockMeta reads one sable_metadata value inside a transaction. On PostgreSQL
+// it initializes a missing key to empty and locks the row with FOR UPDATE so
+// concurrent READ COMMITTED transactions serialize on it.
+func (store *Store) lockMeta(ctx context.Context, transaction *sql.Tx, key string) (string, bool, error) {
+	if store.driver != "postgres" {
+		return store.getMeta(ctx, transaction, key)
+	}
+	if _, err := store.setMetaIfAbsent(ctx, transaction, key, ""); err != nil {
+		return "", false, err
+	}
+	var value string
+	err := transaction.QueryRowContext(ctx,
+		"SELECT value FROM sable_metadata WHERE key = "+store.placeholder(1)+" FOR UPDATE", key,
+	).Scan(&value)
+	if err != nil {
+		return "", false, err
+	}
+	return value, true, nil
+}
+
 // execMeta runs a metadata write through store.exec when called outside a
 // transaction, so SQLite metadata updates wait on store.writer instead of
 // contending directly under busy_timeout.

@@ -424,8 +424,8 @@ func zoneAliasTargets(zone zonemodel.Zone, domain string, includeANAME bool, now
 		default:
 			continue
 		}
-		owner, ok := lookupRecordOwner(zone.Name, record.Name)
-		if !ok {
+		owner, err := dnsserver.AuthoritativeOwner(zone.Name, record.Name)
+		if err != nil {
 			continue
 		}
 		target, err := dnsname.Normalize(zonemodel.QualifyRecordValue(zone.Name, recordType, record.Value))
@@ -446,24 +446,6 @@ func zoneAliasTargets(zone zonemodel.Zone, domain string, includeANAME bool, now
 		targets = append(targets, target)
 	}
 	return targets
-}
-
-// lookupRecordOwner resolves a zone record's owner to a lowercase FQDN without
-// a trailing dot, matching authoritativeOwner in internal/dnsserver.
-func lookupRecordOwner(zoneName, recordName string) (string, bool) {
-	recordName = strings.TrimSpace(strings.ToLower(recordName))
-	if recordName == "" || recordName == "@" {
-		return zoneName, true
-	}
-	absolute := strings.HasSuffix(recordName, ".")
-	normalized, err := dnsname.NormalizeOwner(strings.TrimSuffix(recordName, "."))
-	if err != nil {
-		return "", false
-	}
-	if absolute || normalized == zoneName || strings.HasSuffix(normalized, "."+zoneName) {
-		return normalized, true
-	}
-	return normalized + "." + zoneName, true
 }
 
 func ownerMatchesDomain(owner, domain string) bool {

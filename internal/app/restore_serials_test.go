@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/drudge/sable/internal/cluster"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/store"
 	"github.com/drudge/sable/internal/zone"
@@ -159,8 +160,11 @@ func TestAdvanceRestoredClusterManifestPreservesFencing(t *testing.T) {
 		{"different cluster", []byte(`{"cluster_id":"c2","primary_id":"node-1","term":0,"generation":7,"state_digest":"bbb"}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := advanceRestoredClusterManifest(older, tc.displaced)
-			var parsed clusterManifestFloor
+			got := cluster.AdvanceRestoredManifest(older, tc.displaced)
+			var parsed struct {
+				Term       uint64 `json:"term"`
+				Generation uint64 `json:"generation"`
+			}
 			if err := json.Unmarshal(got, &parsed); err != nil {
 				t.Fatalf("decode result: %v", err)
 			}

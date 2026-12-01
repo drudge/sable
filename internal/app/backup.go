@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/drudge/sable/internal/backup"
+	"github.com/drudge/sable/internal/cluster"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/store"
 	"github.com/drudge/sable/internal/trustanchor"
@@ -683,7 +684,7 @@ func restoreCluster(archive backup.Archive, configuration config.Config, baseDir
 			}
 			destination = joined
 			if file.Path == clusterDataPrefix+"cluster.json" {
-				contents = advanceRestoredClusterManifest(contents, displacedManifest)
+				contents = cluster.AdvanceRestoredManifest(contents, displacedManifest)
 			}
 		default:
 			continue
