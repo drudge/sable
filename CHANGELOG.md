@@ -8,6 +8,43 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.10.0-beta.2] - 2026-12-01
+
+Sable 1.10.0-beta.2 fixes problems found in 1.10.0-beta.1 with DNSSEC answers,
+dynamic updates, restores and scoped MCP tokens.
+
+### DNSSEC and dynamic updates
+
+- **Signed dynamic updates get signed replies again.** An update sent with
+  EDNS got its reply without a TSIG signature, so tools like external-dns and
+  nsupdate rejected it. (RFC 2845)
+- **Wildcard "no such type" answers in NSEC3 zones validate.** Their proof
+  left out records, so validating resolvers rejected them. (RFC 5155)
+- **The validator holds wildcard answers to the zone that signed them.** A
+  stray signature from a parent zone could make a forged wildcard answer pass
+  as insecure, and an opt-out wildcard skipped the rest of the answer's checks.
+
+### Clusters and restores
+
+- **A promoted replica without the DNSSEC keys keeps its zones valid.** It
+  leaves a signed zone's serial alone rather than serving a serial it can't
+  sign.
+- **Replicas follow a primary restored from backup.** The restored primary
+  now continues numbering its cluster state after the copy it replaced.
+- **A restore clears out files the backup didn't have.** Certificates and a
+  cluster certificate authority from before the restore no longer linger, and
+  a SQLite database set with a `file:` path is never removed.
+
+### Fixes
+
+- MCP tokens limited to some zones can no longer read other zones by looking
+  up a name that aliases into them, or through a secondary forwarder zone.
+- Insights no longer brings back hourly and daily totals that retention had
+  already pruned.
+- Fewer "database is locked" errors on SQLite while Insights saves.
+- An unusable address in an outgoing request is refused rather than crashing
+  the address check.
+
 ## [1.10.0-beta.1] - 2026-11-30
 
 Sable 1.10.0-beta.1 hardens clusters, DNSSEC and sign-in. Read
