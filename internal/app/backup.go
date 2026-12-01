@@ -658,10 +658,19 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 func restoreCluster(archive backup.Archive, configuration config.Config, baseDirectory string) (int, error) {
 	dataDirectory := configuration.ClusterDataPath(baseDirectory)
 	trustPath := configuration.ClusterTrustAnchorPath(baseDirectory)
+	var displacedManifest []byte
+	if dataDirectory != "" {
+		var err error
+		displacedManifest, err = readOptionalFile(filepath.Join(dataDirectory, "cluster.json"))
+		if err != nil {
+			return 0, fmt.Errorf("read displaced cluster manifest: %w", err)
+		}
+	}
 	written := 0
 	dataWritten := map[string]struct{}{}
 	for _, file := range archive.SectionFiles(backup.SectionCluster) {
 		var destination string
+		contents := file.Contents
 		switch {
 		case file.Path == clusterTrustEntry:
 			destination = trustPath
@@ -674,13 +683,16 @@ func restoreCluster(archive backup.Archive, configuration config.Config, baseDir
 				return written, err
 			}
 			destination = joined
+			if file.Path == clusterDataPrefix+"cluster.json" {
+				contents = advanceRestoredClusterManifest(contents, displacedManifest)
+			}
 		default:
 			continue
 		}
 		if destination == "" {
 			continue
 		}
-		if err := writeRestoredFile(destination, file.Mode, file.Contents); err != nil {
+		if err := writeRestoredFile(destination, file.Mode, contents); err != nil {
 			return written, fmt.Errorf("restore %s: %w", file.Path, err)
 		}
 		dataWritten[filepath.Clean(destination)] = struct{}{}
