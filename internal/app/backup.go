@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/drudge/sable/internal/backup"
+	"github.com/drudge/sable/internal/cluster"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/store"
 	"github.com/drudge/sable/internal/trustanchor"
@@ -636,7 +637,6 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 				return written, err
 			}
 			destination = relative
-			acmeWritten[destination] = struct{}{}
 		default:
 			continue
 		}
@@ -646,6 +646,7 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 		if err := writeRestoredFile(destination, file.Mode, file.Contents); err != nil {
 			return written, fmt.Errorf("restore %s: %w", file.Path, err)
 		}
+		acmeWritten[filepath.Clean(destination)] = struct{}{}
 		written++
 	}
 	if err := pruneRestoredTree(acmeDirectory, acmeWritten, protectedRestorePaths(configuration, baseDirectory)); err != nil {
@@ -657,10 +658,19 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 func restoreCluster(archive backup.Archive, configuration config.Config, baseDirectory string) (int, error) {
 	dataDirectory := configuration.ClusterDataPath(baseDirectory)
 	trustPath := configuration.ClusterTrustAnchorPath(baseDirectory)
+	var displacedManifest []byte
+	if dataDirectory != "" {
+		var err error
+		displacedManifest, err = readOptionalFile(filepath.Join(dataDirectory, "cluster.json"))
+		if err != nil {
+			return 0, fmt.Errorf("read displaced cluster manifest: %w", err)
+		}
+	}
 	written := 0
 	dataWritten := map[string]struct{}{}
 	for _, file := range archive.SectionFiles(backup.SectionCluster) {
 		var destination string
+		contents := file.Contents
 		switch {
 		case file.Path == clusterTrustEntry:
 			destination = trustPath
@@ -673,20 +683,20 @@ func restoreCluster(archive backup.Archive, configuration config.Config, baseDir
 				return written, err
 			}
 			destination = joined
-			dataWritten[destination] = struct{}{}
+			if file.Path == clusterDataPrefix+"cluster.json" {
+				contents = cluster.AdvanceRestoredManifest(contents, displacedManifest)
+			}
 		default:
 			continue
 		}
 		if destination == "" {
 			continue
 		}
-		if err := writeRestoredFile(destination, file.Mode, file.Contents); err != nil {
+		if err := writeRestoredFile(destination, file.Mode, contents); err != nil {
 			return written, fmt.Errorf("restore %s: %w", file.Path, err)
 		}
+		dataWritten[filepath.Clean(destination)] = struct{}{}
 		written++
-	}
-	if trustPath != "" {
-		dataWritten[trustPath] = struct{}{}
 	}
 	if err := pruneRestoredTree(dataDirectory, dataWritten, protectedRestorePaths(configuration, baseDirectory)); err != nil {
 		return written, err
@@ -707,7 +717,7 @@ func pruneRestoredTree(directory string, written map[string]struct{}, protected 
 	directory = filepath.Clean(directory)
 	for _, candidate := range protected {
 		candidate = filepath.Clean(candidate)
-		if candidate == directory || strings.HasPrefix(candidate, directory+string(os.PathSeparator)) {
+		if pathWithin(directory, candidate) {
 			return nil
 		}
 	}
@@ -735,6 +745,17 @@ func pruneRestoredTree(directory string, written map[string]struct{}, protected 
 	return nil
 }
 
+// pathWithin reports whether candidate is directory itself or sits beneath it.
+// Using filepath.Rel handles root directories ("/") where appending a separator
+// would form "//".
+func pathWithin(directory, candidate string) bool {
+	if candidate == directory {
+		return true
+	}
+	relative, err := filepath.Rel(directory, candidate)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
+}
+
 // protectedRestorePaths names what pruning a restored directory must never
 // delete: the configuration directory itself, the secret key, the backup
 // directory, and a SQLite database file.
@@ -748,11 +769,26 @@ func protectedRestorePaths(configuration config.Config, baseDirectory string) []
 			protected = append(protected, candidate)
 		}
 	}
-	dsn := configuration.Database.DSN
-	if configuration.Database.Driver == "sqlite" && dsn != "" && dsn != ":memory:" && !strings.HasPrefix(dsn, "file:") {
-		protected = append(protected, resolveConfigured(baseDirectory, dsn))
+	if path := sqliteDSNFilePath(configuration.Database.Driver, configuration.Database.DSN, baseDirectory); path != "" {
+		protected = append(protected, path)
 	}
 	return protected
+}
+
+func sqliteDSNFilePath(driver, dsn, baseDirectory string) string {
+	if driver != "sqlite" || dsn == "" || dsn == ":memory:" {
+		return ""
+	}
+	if strings.HasPrefix(dsn, "file:") {
+		trimmed := strings.TrimPrefix(dsn, "file:")
+		path, query, _ := strings.Cut(trimmed, "?")
+		path, _, _ = strings.Cut(path, "#")
+		if path == "" || path == ":memory:" || strings.Contains(query, "mode=memory") {
+			return ""
+		}
+		return resolveConfigured(baseDirectory, path)
+	}
+	return resolveConfigured(baseDirectory, dsn)
 }
 
 // replaceConfiguration writes the restored configuration and keeps the file it

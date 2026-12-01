@@ -35,7 +35,7 @@ func threeNodeCluster(t *testing.T) (primary, kept, removed *Service) {
 func heartbeatFrom(sender, target *Service) Heartbeat {
 	return Heartbeat{
 		NodeID: sender.nodeID, AppliedGeneration: target.manifest.Generation,
-		StateDigest: target.manifest.StateDigest, UpSince: time.Now(), SentAt: time.Now(),
+		StateDigest: target.manifest.StateDigest, UpSince: sender.startedAt, SentAt: sender.nextHeartbeatTime(),
 	}
 }
 

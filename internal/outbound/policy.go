@@ -72,14 +72,17 @@ func embeddedIPv4(address netip.Addr) (netip.Addr, bool) {
 
 // Permits reports whether policy allows a connection to address.
 func (policy Policy) Permits(address netip.Addr) bool {
-	address = address.Unmap()
+	if !address.IsValid() {
+		return false
+	}
+	address = address.Unmap().WithZone("")
 	if embedded, ok := embeddedIPv4(address); ok {
 		return policy.Permits(embedded)
 	}
 	switch {
 	case localNAT64.Contains(address):
 		return policy.AllowPrivate
-	case !address.IsValid(), address.IsUnspecified(), thisNetwork.Contains(address),
+	case address.IsUnspecified(), thisNetwork.Contains(address),
 		address.IsLinkLocalUnicast(), address.IsLinkLocalMulticast(),
 		address.IsInterfaceLocalMulticast(), address.IsMulticast():
 		return false

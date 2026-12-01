@@ -64,6 +64,24 @@ func TestReplayGuardForgetsHeartbeatsOutsideTheClockWindow(t *testing.T) {
 	}
 }
 
+func TestNextHeartbeatTimeHandlesFrozenAndSteppedBackClocks(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	service := &Service{}
+	seen := make(map[time.Time]bool)
+	for range 10 {
+		sent := service.nextHeartbeatTimeAt(now)
+		if seen[sent] {
+			t.Fatalf("duplicate heartbeat timestamp %s under frozen clock", sent)
+		}
+		seen[sent] = true
+	}
+	now = now.Add(-5 * time.Second)
+	steppedBack := service.nextHeartbeatTimeAt(now)
+	if !steppedBack.Equal(now) {
+		t.Fatalf("stepped-back timestamp = %s; want %s", steppedBack, now)
+	}
+}
+
 // serviceWithMember is an initialized primary with one enrolled member.
 func serviceWithMember(t *testing.T) (*Service, string) {
 	t.Helper()

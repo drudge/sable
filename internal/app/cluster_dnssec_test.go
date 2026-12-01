@@ -313,3 +313,51 @@ func TestRecoveryPromotionSignsTheAdvancedSerials(t *testing.T) {
 		t.Fatal("a replica re-signed outside a recovery")
 	}
 }
+
+// If a replica must promote before the primary's DNSSEC keys ever arrived
+// (for example, from an older primary), PrepareRecovery must leave the signed
+// zone's SOA intact rather than bumping the serial without re-signing it.
+func TestRecoveryPromotionWithoutReplicatedKeysKeepsValidSignatures(t *testing.T) {
+	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
+	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
+	replica := newDNSSECClusterNode(t, false, &now)
+	primary.syncTo(t, replica)
+
+	// Simulate an older primary that replicated the signed zone without keys.
+	keyName := dnssecStateSecretName("example.test", "ed25519")
+	delete(replica.vault, keyName)
+	before := replica.zones.Current().Zones[0]
+	oldSerial, _ := zonemodel.Serial(before)
+
+	if err := replica.replicator.PrepareRecovery(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	after := replica.zones.Current().Zones[0]
+	if serial, _ := zonemodel.Serial(after); serial != oldSerial {
+		t.Fatalf("serial = %d; want unchanged %d when keys are missing", serial, oldSerial)
+	}
+	verifySignedTestZone(t, after)
+}
+
+type failingDNSSECVault struct{ err error }
+
+func (vault failingDNSSECVault) Get(context.Context, string) ([]byte, error) {
+	return nil, vault.err
+}
+
+func (vault failingDNSSECVault) Put(context.Context, string, []byte) error {
+	return vault.err
+}
+
+func TestRecoveryPromotionPropagatesVaultError(t *testing.T) {
+	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
+	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
+	replica := newDNSSECClusterNode(t, false, &now)
+	primary.syncTo(t, replica)
+
+	vaultErr := errors.New("vault unavailable")
+	replica.replicator.dnssecKeys = failingDNSSECVault{err: vaultErr}
+	if err := replica.replicator.PrepareRecovery(context.Background()); !errors.Is(err, vaultErr) {
+		t.Fatalf("PrepareRecovery() error = %v, want %v", err, vaultErr)
+	}
+}

@@ -2857,3 +2857,24 @@ func TestAnswersEchoTheQuerysEDNS(t *testing.T) {
 		}
 	}
 }
+
+// RFC 2845 section 3.2 requires TSIG to stay the last record in Extra. Adding
+// an echoed OPT after SetTsig moved TSIG out of the final slot, which made
+// miekg/dns IsTsig return nil and send UPDATE responses unsigned.
+func TestEchoEDNSKeepsTSIGLast(t *testing.T) {
+	t.Parallel()
+	request := new(dns.Msg)
+	request.SetUpdate("example.test.")
+	request.SetEdns0(1232, false)
+	response := new(dns.Msg)
+	response.SetReply(request)
+	response.SetTsig("update.example.test.", dns.HmacSHA256, 300, time.Now().Unix())
+
+	echoEDNS(request, response)
+	if response.IsEdns0() == nil {
+		t.Fatalf("Extra = %v; want echoed OPT", response.Extra)
+	}
+	if response.IsTsig() == nil {
+		t.Fatalf("Extra = %v; TSIG must remain last so miekg/dns signs it", response.Extra)
+	}
+}

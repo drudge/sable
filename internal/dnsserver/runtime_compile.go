@@ -409,7 +409,7 @@ func (zone *authoritativeZone) compileRecords(records []ZoneRecord) error {
 		if record.Disabled || (!record.ExpiresAt.IsZero() && !record.ExpiresAt.After(time.Now())) {
 			continue
 		}
-		owner, err := authoritativeOwner(zoneName, record.Name)
+		owner, err := AuthoritativeOwner(zoneName, record.Name)
 		if err != nil {
 			return fmt.Errorf("authoritative zone %q record owner %q: %w", zoneName, record.Name, err)
 		}

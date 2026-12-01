@@ -52,129 +52,70 @@ func (zone *authoritativeZone) signaturesFor(owner string, coveredType uint16, r
 	return result
 }
 
+func (zone *authoritativeZone) proofRecords(rrtype uint16, now time.Time, records ...dns.RR) []dns.RR {
+	proofs := make([]dns.RR, 0, len(records)*2)
+	for _, record := range records {
+		if record == nil {
+			continue
+		}
+		owner := normalizeName(record.Header().Name)
+		if slices.ContainsFunc(proofs, func(existing dns.RR) bool { return normalizeName(existing.Header().Name) == owner }) {
+			continue
+		}
+		proofs = append(proofs, dns.Copy(record))
+		proofs = append(proofs, zone.signaturesFor(owner, rrtype, "", now)...)
+	}
+	return proofs
+}
+
 func (zone *authoritativeZone) negativeProof(name string, nameExists bool, now time.Time) []dns.RR {
 	if len(zone.nsec3s) > 0 {
 		return zone.negativeNSEC3Proof(name, nameExists, now)
 	}
-	proofs := make([]dns.RR, 0, 4)
-	seen := make(map[string]struct{})
-	addProof := func(record dns.RR) {
-		if record == nil {
-			return
-		}
-		owner := normalizeName(record.Header().Name)
-		if _, duplicate := seen[owner]; duplicate {
-			return
-		}
-		seen[owner] = struct{}{}
-		proofs = append(proofs, dns.Copy(record))
-		proofs = append(proofs, zone.signaturesFor(owner, dns.TypeNSEC, "", now)...)
-	}
 	if nameExists {
-		addProof(zone.nsecAt(name, now))
-		return proofs
+		return zone.proofRecords(dns.TypeNSEC, now, zone.nsecAt(name, now))
 	}
-	addProof(zone.nsecCovering(name, now))
-	closest := zone.name
-	for current := name; current != zone.name; {
-		separator := strings.IndexByte(current, '.')
-		if separator < 0 {
-			break
-		}
-		current = current[separator+1:]
-		if _, exists := zone.owners[current]; exists {
-			closest = current
-			break
-		}
-	}
-	addProof(zone.nsecCovering("*."+closest, now))
-	return proofs
+	closest := zone.closestEncloser(name)
+	return zone.proofRecords(dns.TypeNSEC, now, zone.nsecCovering(name, now), zone.nsecCovering("*."+closest, now))
 }
 
 func (zone *authoritativeZone) negativeNSEC3Proof(name string, nameExists bool, now time.Time) []dns.RR {
-	proofs := make([]dns.RR, 0, 6)
-	seen := make(map[string]struct{})
-	addProof := func(record dns.RR) {
-		if record == nil {
-			return
-		}
-		owner := normalizeName(record.Header().Name)
-		if _, duplicate := seen[owner]; duplicate {
-			return
-		}
-		seen[owner] = struct{}{}
-		proofs = append(proofs, dns.Copy(record))
-		proofs = append(proofs, zone.signaturesFor(owner, dns.TypeNSEC3, "", now)...)
-	}
 	if nameExists {
-		addProof(zone.nsec3At(name, now))
-		return proofs
+		return zone.proofRecords(dns.TypeNSEC3, now, zone.nsec3At(name, now))
 	}
 	closest := zone.closestEncloser(name)
-	addProof(zone.nsec3At(closest, now))
-	addProof(zone.nsec3Covering(nextCloserName(name, closest), now))
-	addProof(zone.nsec3Covering("*."+closest, now))
-	return proofs
+	return zone.proofRecords(dns.TypeNSEC3, now,
+		zone.nsec3At(closest, now),
+		zone.nsec3Covering(nextCloserName(name, closest), now),
+		zone.nsec3Covering("*."+closest, now),
+	)
 }
 
 func (zone *authoritativeZone) wildcardNoDataProof(name, wildcardOwner string, now time.Time) []dns.RR {
 	if len(zone.nsec3s) > 0 {
 		return zone.wildcardNSEC3NoDataProof(name, wildcardOwner, now)
 	}
-	proofs := make([]dns.RR, 0, 4)
-	for _, record := range []dns.RR{zone.nsecCovering(name, now), zone.nsecAt(wildcardOwner, now)} {
-		if record == nil {
-			continue
-		}
-		owner := normalizeName(record.Header().Name)
-		if slices.ContainsFunc(proofs, func(existing dns.RR) bool { return normalizeName(existing.Header().Name) == owner }) {
-			continue
-		}
-		proofs = append(proofs, dns.Copy(record))
-		proofs = append(proofs, zone.signaturesFor(owner, dns.TypeNSEC, "", now)...)
-	}
-	return proofs
+	return zone.proofRecords(dns.TypeNSEC, now, zone.nsecCovering(name, now), zone.nsecAt(wildcardOwner, now))
 }
 
 func (zone *authoritativeZone) wildcardAnswerProof(name string, now time.Time) []dns.RR {
-	proofs := make([]dns.RR, 0, 4)
-	addProof := func(record dns.RR, recordType uint16) {
-		if record == nil {
-			return
-		}
-		owner := normalizeName(record.Header().Name)
-		if slices.ContainsFunc(proofs, func(existing dns.RR) bool { return normalizeName(existing.Header().Name) == owner }) {
-			return
-		}
-		proofs = append(proofs, dns.Copy(record))
-		proofs = append(proofs, zone.signaturesFor(owner, recordType, "", now)...)
-	}
 	if len(zone.nsec3s) == 0 {
-		addProof(zone.nsecCovering(name, now), dns.TypeNSEC)
-		return proofs
+		return zone.proofRecords(dns.TypeNSEC, now, zone.nsecCovering(name, now))
 	}
 	closest := zone.closestEncloser(name)
-	addProof(zone.nsec3At(closest, now), dns.TypeNSEC3)
-	addProof(zone.nsec3Covering(nextCloserName(name, closest), now), dns.TypeNSEC3)
-	return proofs
+	return zone.proofRecords(dns.TypeNSEC3, now,
+		zone.nsec3At(closest, now),
+		zone.nsec3Covering(nextCloserName(name, closest), now),
+	)
 }
 
 func (zone *authoritativeZone) wildcardNSEC3NoDataProof(name, wildcardOwner string, now time.Time) []dns.RR {
-	proofs := make([]dns.RR, 0, 4)
-	seen := make(map[string]struct{})
-	for _, record := range []dns.RR{zone.nsec3Covering(name, now), zone.nsec3At(wildcardOwner, now)} {
-		if record == nil {
-			continue
-		}
-		owner := normalizeName(record.Header().Name)
-		if _, duplicate := seen[owner]; duplicate {
-			continue
-		}
-		seen[owner] = struct{}{}
-		proofs = append(proofs, dns.Copy(record))
-		proofs = append(proofs, zone.signaturesFor(owner, dns.TypeNSEC3, "", now)...)
-	}
-	return proofs
+	closest := zone.closestEncloser(name)
+	return zone.proofRecords(dns.TypeNSEC3, now,
+		zone.nsec3At(closest, now),
+		zone.nsec3Covering(nextCloserName(name, closest), now),
+		zone.nsec3At(wildcardOwner, now),
+	)
 }
 
 func (zone *authoritativeZone) closestEncloser(name string) string {

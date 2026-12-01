@@ -293,3 +293,51 @@ func TestValidatorZoneStateExpiresWithItsSignatures(t *testing.T) {
 		t.Fatalf("cacheExpiration() = %v; want %v", got, want)
 	}
 }
+
+// A forged RRSIG naming an opt-out ancestor zone alongside a genuine wildcard
+// RRSIG from a strictly signed child must not let the ancestor's opt-out NSEC3
+// downgrade a missing child wildcard proof to insecure.
+func TestDNSSECValidatorIgnoresForgedCrossZoneRRSIGInWildcardProof(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	validator, parent, child, query := proofTestChain(t, now)
+	expanded, realSig := wildcardAnswer(t, now, child, validatorA("*.secure.demo.", "192.0.2.99"), "victim.secure.demo.")
+	forgedParentSig := &dns.RRSIG{
+		Hdr:         dns.RR_Header{Name: "victim.secure.demo.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300},
+		TypeCovered: dns.TypeA,
+		Algorithm:   parent.key.Algorithm,
+		Labels:      2,
+		OrigTtl:     300,
+		Expiration:  uint32(now.Add(24 * time.Hour).Unix()),
+		Inception:   uint32(now.Add(-time.Hour).Unix()),
+		KeyTag:      parent.key.KeyTag(),
+		SignerName:  "demo.",
+		Signature:   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+	}
+	parentOptOut := wideNSEC3(t, "demo.", "victim.secure.demo.")
+	response := signedDenial(t, now, "victim.secure.demo.", dns.TypeA, dns.RcodeSuccess, signedRecord{parentOptOut, parent})
+	// Place the forged parent RRSIG first so the loop visits it before realSig.
+	response.Answer = []dns.RR{expanded, forgedParentSig, realSig}
+	requireBogus(t, validator, response, query)
+}
+
+// An opt-out wildcard CNAME into a strictly signed target zone must still
+// validate the target's response proof rather than returning insecure early.
+func TestDNSSECValidatorStillChecksResponseProofAfterOptOutWildcard(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	validator, parent, child, query := proofTestChain(t, now)
+	alias := &dns.CNAME{
+		Hdr:    dns.RR_Header{Name: "*.demo.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300},
+		Target: "missing.secure.demo.",
+	}
+	expandedCNAME, cnameSig := wildcardAnswer(t, now, parent, alias, "wild.demo.")
+	parentOptOut := wideNSEC3(t, "demo.", "wild.demo.")
+	childSOA := validatorSOA("secure.demo.")
+	// Carry the parent's opt-out wildcard proof and the child's SOA, but strip
+	// the child's NSEC/NSEC3 proof for missing.secure.demo.
+	response := signedDenial(t, now, "wild.demo.", dns.TypeA, dns.RcodeNameError,
+		signedRecord{parentOptOut, parent}, signedRecord{childSOA, child})
+	response.Answer = []dns.RR{expandedCNAME, cnameSig}
+	requireBogus(t, validator, response, query)
+}

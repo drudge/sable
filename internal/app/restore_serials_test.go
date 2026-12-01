@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/drudge/sable/internal/cluster"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/store"
 	"github.com/drudge/sable/internal/zone"
@@ -97,5 +101,76 @@ func TestRestoreMovesZoneSerialsPastTheDisplacedZones(t *testing.T) {
 	}
 	if serial, _ := zone.Serial(zones["upstream.test"]); serial != 50 {
 		t.Fatalf("restored secondary serial = %d, want the backup's 50 (its upstream owns it)", serial)
+	}
+}
+
+func TestRestoreMovesClusterGenerationPastDisplacedManifest(t *testing.T) {
+	ctx := context.Background()
+	configurationPath := newBackupDeployment(t)
+	configuration, err := config.Load(configurationPath)
+	if err != nil {
+		t.Fatalf("config.Load() error = %v", err)
+	}
+	manifestPath := filepath.Join(configuration.Cluster.DataDirectory, "cluster.json")
+	writeBackupFile(t, manifestPath, `{"cluster_id":"cluster-abc","primary_id":"node-1","term":0,"generation":5,"state_digest":"aaa","status_key":"keep-me"}`)
+	sealed, err := CreateBackup(ctx, BackupOptions{ConfigurationPath: configurationPath, Passphrase: backupTestPassphrase})
+	if err != nil {
+		t.Fatalf("CreateBackup() error = %v", err)
+	}
+	writeBackupFile(t, manifestPath, `{"cluster_id":"cluster-abc","primary_id":"node-1","term":0,"generation":7,"state_digest":"bbb","status_key":"keep-me"}`)
+
+	if _, err := RestoreBackup(ctx, RestoreOptions{
+		ConfigurationPath: configurationPath, Contents: sealed,
+		Passphrase: backupTestPassphrase, KeepConfiguration: true,
+	}); err != nil {
+		t.Fatalf("RestoreBackup() error = %v", err)
+	}
+
+	contents, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read restored cluster.json: %v", err)
+	}
+	var restored struct {
+		ClusterID   string `json:"cluster_id"`
+		PrimaryID   string `json:"primary_id"`
+		Term        uint64 `json:"term"`
+		Generation  uint64 `json:"generation"`
+		StateDigest string `json:"state_digest"`
+		StatusKey   string `json:"status_key"`
+	}
+	if err := json.Unmarshal(contents, &restored); err != nil {
+		t.Fatalf("decode restored cluster.json: %v", err)
+	}
+	if restored.Generation != 8 {
+		t.Fatalf("restored generation = %d, want 8 (past displaced 7)", restored.Generation)
+	}
+	if restored.Term != 0 || restored.StateDigest != "aaa" || restored.StatusKey != "keep-me" {
+		t.Fatalf("restored manifest fields altered: %+v", restored)
+	}
+}
+
+func TestAdvanceRestoredClusterManifestPreservesFencing(t *testing.T) {
+	older := []byte(`{"cluster_id":"c1","primary_id":"node-1","term":0,"generation":5,"state_digest":"aaa"}`)
+	for _, tc := range []struct {
+		name      string
+		displaced []byte
+	}{
+		{"higher term", []byte(`{"cluster_id":"c1","primary_id":"node-1","term":1,"generation":7,"state_digest":"bbb"}`)},
+		{"different primary", []byte(`{"cluster_id":"c1","primary_id":"node-2","term":0,"generation":7,"state_digest":"bbb"}`)},
+		{"different cluster", []byte(`{"cluster_id":"c2","primary_id":"node-1","term":0,"generation":7,"state_digest":"bbb"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := cluster.AdvanceRestoredManifest(older, tc.displaced)
+			var parsed struct {
+				Term       uint64 `json:"term"`
+				Generation uint64 `json:"generation"`
+			}
+			if err := json.Unmarshal(got, &parsed); err != nil {
+				t.Fatalf("decode result: %v", err)
+			}
+			if parsed.Term != 0 || parsed.Generation != 5 {
+				t.Fatalf("got term=%d generation=%d, want unchanged 0/5", parsed.Term, parsed.Generation)
+			}
+		})
 	}
 }

@@ -351,4 +351,24 @@ func TestRestoreRemovesStaleClusterAndACMEFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(data, "sable.db")); err != nil {
 		t.Fatalf("pruning a directory holding the database deleted it: %v", err)
 	}
+	if !pathWithin(string(os.PathSeparator), filepath.Join(data, "sable.db")) {
+		t.Fatal("root directory must recognize protected paths beneath it")
+	}
+	uriConfig := config.Defaults()
+	uriConfig.Database.Driver = "sqlite"
+	uriConfig.Database.DSN = "file:data/sable.db?_pragma=busy_timeout(5000)"
+	if !slices.Contains(protectedRestorePaths(uriConfig, filepath.Dir(targetPath)), filepath.Join(data, "sable.db")) {
+		t.Fatal("file: SQLite URI DSN was not protected during restore pruning")
+	}
+	staleTrust := filepath.Join(data, "cluster", "pki", "cluster-ca.pem")
+	writeBackupFile(t, staleTrust, "stale trust anchor")
+	standaloneArchive := backup.Archive{}
+	standaloneConfig := config.Defaults()
+	standaloneConfig.Cluster.DataDirectory = filepath.Join(data, "cluster")
+	if _, err := restoreCluster(standaloneArchive, standaloneConfig, filepath.Dir(targetPath)); err != nil {
+		t.Fatalf("restoreCluster() error = %v", err)
+	}
+	if _, err := os.Stat(staleTrust); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale cluster trust anchor survived standalone restore: %v", err)
+	}
 }

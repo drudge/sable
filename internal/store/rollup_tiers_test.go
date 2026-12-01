@@ -233,3 +233,63 @@ func TestCompactionOvertakenByAPruneKeepsTheTiersHonest(t *testing.T) {
 		t.Fatalf("tiers answer\n%+v\nbut the minutes answer\n%+v", withTiers, fromMinutes)
 	}
 }
+
+// Steady-state forward compaction sums the newest bucket while coverage.from
+// sits at the oldest covered hour. A prune landing before the commit moves the
+// floor past coverage.from without reaching the newest bucket, so compactBuckets
+// must still clamp coverage.from up to the floor.
+func TestForwardCompactionOvertakenByAPruneKeepsFloor(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Hour)
+	events := []querylog.Event{
+		blockingEvent(now.Add(-40*time.Hour), "10.0.7.16", "old.example.org.", querylog.SourceUpstream),
+		blockingEvent(now.Add(-20*time.Hour), "10.0.7.16", "mid.example.org.", querylog.SourceUpstream),
+		blockingEvent(now.Add(-2*time.Hour), "10.0.7.16", "new.example.org.", querylog.SourceUpstream),
+	}
+	opened := openQueryLogStore(t, events)
+	for _, key := range []string{blockedClientRollupSinceKey, blockedSourceRollupSinceKey} {
+		if _, err := opened.database.ExecContext(ctx, "UPDATE sable_metadata SET value = ? WHERE key = ?", now.Add(-100*time.Hour).Format(time.RFC3339Nano), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := opened.database.ExecContext(ctx, "INSERT INTO sable_metadata (key, value) VALUES (?, ?)", blockedClientBackfilledKey, now.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if err := opened.CompactQueryLogRollups(ctx, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := opened.WriteQueryEvents(ctx, []querylog.Event{
+		blockingEvent(now.Add(-30*time.Minute), "10.0.7.16", "fresh.example.org.", querylog.SourceUpstream),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cutoff := now.Add(-25*time.Hour - 15*time.Minute)
+	pruned := false
+	opened.compactionSummed = func(tier rollupTier, start, _ time.Time) {
+		if pruned || tier.table != hourRollupTier.table || !start.After(cutoff) {
+			return
+		}
+		pruned = true
+		if err := opened.PruneQueryEvents(ctx, cutoff); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := opened.CompactQueryLogRollups(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if !pruned {
+		t.Fatal("the prune never ran during forward compaction")
+	}
+
+	floor := cutoff.Truncate(time.Minute).Truncate(time.Hour).Add(time.Hour)
+	coverage, found, err := opened.tierCoverage(ctx, hourRollupTier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || coverage.from.Before(floor) {
+		t.Fatalf("hourly tier claims coverage from %s, below the prune floor %s", coverage.from, floor)
+	}
+}

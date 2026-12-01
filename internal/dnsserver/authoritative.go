@@ -10,7 +10,10 @@ import (
 	zonemodel "github.com/drudge/sable/internal/zone"
 )
 
-func authoritativeOwner(zoneName, recordName string) (string, error) {
+// AuthoritativeOwner resolves a zone record's owner name to a lowercase FQDN
+// without a trailing dot, handling @, relative labels, wildcards, and names
+// already written out in full.
+func AuthoritativeOwner(zoneName, recordName string) (string, error) {
 	recordName = strings.TrimSpace(strings.ToLower(recordName))
 	if recordName == "" || recordName == "@" {
 		return zoneName, nil

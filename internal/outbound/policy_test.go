@@ -36,11 +36,14 @@ func TestPolicyPermits(t *testing.T) {
 		// NAT64 and 6to4 reach the IPv4 address inside them (Gemini's
 		// third review): 64:ff9b::a9fe:a9fe is the metadata service.
 		{"64:ff9b::a9fe:a9fe", false, false, false},
+		{"64:ff9b::a9fe:a9fe%eth0", false, false, false},
 		{"64:ff9b::7f00:1", true, false, false},
 		{"64:ff9b::a00:758", true, true, false},
 		{"64:ff9b::5db8:d822", true, true, true},
 		{"64:ff9b:1::a9fe:a9fe", true, true, false},
+		{"64:ff9b:1::a9fe:a9fe%eth0", true, true, false},
 		{"2002:a9fe:a9fe::1", false, false, false},
+		{"2002:a9fe:a9fe::1%eth0", false, false, false},
 		{"2002:5db8:d822::1", true, true, true},
 	}
 	for _, test := range cases {
@@ -54,6 +57,11 @@ func TestPolicyPermits(t *testing.T) {
 			if got := check.policy.Permits(address); got != check.want {
 				t.Errorf("%s.Permits(%s) = %v; want %v", name, test.address, got, check.want)
 			}
+		}
+	}
+	for name, policy := range map[string]Policy{"Anywhere": Anywhere, "LocalNetwork": LocalNetwork, "PublicOnly": PublicOnly} {
+		if policy.Permits(netip.Addr{}) {
+			t.Errorf("%s.Permits(zero) = true; want false", name)
 		}
 	}
 }

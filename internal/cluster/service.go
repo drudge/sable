@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/drudge/sable/internal/dnsname"
@@ -315,6 +316,9 @@ type Service struct {
 	newerPrimary newerPrimary
 	// replays refuses a heartbeat or probe that was already received.
 	replays replayGuard
+	// lastHeartbeatSentNano keeps back-to-back heartbeats from reusing the
+	// exact same SentAt instant on a coarse wall clock.
+	lastHeartbeatSentNano atomic.Int64
 }
 
 func Open(options Options) (*Service, error) {
