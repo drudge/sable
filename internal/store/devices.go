@@ -535,8 +535,11 @@ func (store *Store) RecordClientIdentities(ctx context.Context, identities []que
 		rows = append(rows, []any{address, mac, identity.Source, identity.Hostname, identity.Kind, identity.KindConfidence, identity.KindSet, seen, seen})
 	}
 	for start := 0; start < len(rows); start += clientSightingInsertRows {
-		if err := store.upsertSpans(ctx, store.database, "sable_client_identity",
-			[]string{"address", "mac", "source"}, []string{"hostname", "kind", "kind_confidence", "kind_set"}, rows[start:min(start+clientSightingInsertRows, len(rows))]); err != nil {
+		chunk := rows[start:min(start+clientSightingInsertRows, len(rows))]
+		if err := store.withTx(ctx, "record client identities", func(transaction *sql.Tx) error {
+			return store.upsertSpans(ctx, transaction, "sable_client_identity",
+				[]string{"address", "mac", "source"}, []string{"hostname", "kind", "kind_confidence", "kind_set"}, chunk)
+		}); err != nil {
 			return err
 		}
 	}

@@ -268,13 +268,17 @@ func (store *Store) compactBuckets(ctx context.Context, tier rollupTier, start, 
 	var floor time.Time
 	err := store.withTx(ctx, tier.table+" compaction", func(transaction *sql.Tx) error {
 		var err error
-		if floor, err = store.metaMoment(ctx, transaction, tier.floorKey); err != nil {
+		if floor, err = store.lockTierFloor(ctx, transaction, tier.floorKey); err != nil {
 			return err
 		}
 		if floor.After(start) {
 			start = minTime(floor, end)
 			rollups = slices.DeleteFunc(rollups, func(rollup queryLogRollup) bool { return rollup.bucket.Before(floor) })
-			from = maxTime(from, floor)
+		}
+		// Forward compaction works near the present while from sits at the
+		// oldest covered bucket, so floor can pass from without passing start.
+		if floor.After(from) {
+			from = floor
 			until = maxTime(until, from)
 		}
 		builder := store.newSQLBuilder()
@@ -301,13 +305,40 @@ func (store *Store) compactBuckets(ctx context.Context, tier rollupTier, start, 
 	return floor, err
 }
 
+// lockTierFloor reads a tier's prune floor inside a transaction. On PostgreSQL
+// it locks the floor row with FOR UPDATE so READ COMMITTED compaction, resum,
+// and prune transactions cannot overlap and resurrect pruned buckets.
+func (store *Store) lockTierFloor(ctx context.Context, transaction *sql.Tx, key string) (time.Time, error) {
+	if store.driver != "postgres" {
+		return store.metaMoment(ctx, transaction, key)
+	}
+	if _, err := store.setMetaIfAbsent(ctx, transaction, key, ""); err != nil {
+		return time.Time{}, fmt.Errorf("initialize %s: %w", key, err)
+	}
+	var raw string
+	err := transaction.QueryRowContext(ctx,
+		"SELECT value FROM sable_metadata WHERE key = "+store.placeholder(1)+" FOR UPDATE", key,
+	).Scan(&raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("lock %s: %w", key, err)
+	}
+	if raw == "" {
+		return time.Time{}, nil
+	}
+	moment, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
+	}
+	return moment.UTC(), nil
+}
+
 // metaMoment reads a time kept in sable_metadata, the zero time when unset.
 func (store *Store) metaMoment(ctx context.Context, executor metadataExecutor, key string) (time.Time, error) {
 	raw, found, err := store.getMeta(ctx, executor, key)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
 	}
-	if !found {
+	if !found || raw == "" {
 		return time.Time{}, nil
 	}
 	moment, err := time.Parse(time.RFC3339Nano, raw)
@@ -364,6 +395,17 @@ func (store *Store) resumTierDimensions(ctx context.Context, dimensions []string
 			rollups = append(rollups, summed...)
 		}
 		if err := store.withTx(ctx, tier.table+" resum", func(transaction *sql.Tx) error {
+			floor, err := store.lockTierFloor(ctx, transaction, tier.floorKey)
+			if err != nil {
+				return err
+			}
+			if floor.After(first) {
+				first = minTime(floor, last)
+				rollups = slices.DeleteFunc(rollups, func(rollup queryLogRollup) bool { return rollup.bucket.Before(floor) })
+			}
+			if !first.Before(last) {
+				return nil
+			}
 			builder := store.newSQLBuilder()
 			statement := "DELETE FROM " + tier.table + " WHERE " + store.dimensionCondition(dimensions, builder.Bind) +
 				" AND bucket_start >= " + builder.Bind(first) + " AND bucket_start < " + builder.Bind(last)
@@ -431,7 +473,7 @@ func (store *Store) raiseTierFloors(ctx context.Context, through time.Time) erro
 // first where they sit before it.
 func (store *Store) moveTierStart(ctx context.Context, tier rollupTier, first time.Time) error {
 	return store.withTx(ctx, tier.table+" prune", func(transaction *sql.Tx) error {
-		floor, err := store.metaMoment(ctx, transaction, tier.floorKey)
+		floor, err := store.lockTierFloor(ctx, transaction, tier.floorKey)
 		if err != nil {
 			return err
 		}
