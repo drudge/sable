@@ -472,7 +472,7 @@ func TestWizardBackRefusesAStepAheadOrUnknown(t *testing.T) {
 
 // A link only answers to its own issuer, so a new issuer strands every account
 // linked under the old one. The review step says so and offers to move them;
-// the links move only when that box is still ticked at finish.
+// the links move only when the box is ticked at finish.
 func TestWizardOffersToKeepLinksUnderANewIssuer(t *testing.T) {
 	admin := &fakeSSOAdmin{stranded: 3}
 	server := newWizardServer(t, admin)
@@ -485,6 +485,10 @@ func TestWizardOffersToKeepLinksUnderANewIssuer(t *testing.T) {
 	body := postWizard(t, server, form).Body.String()
 	if !strings.Contains(body, "3 accounts are linked to a different issuer") || !strings.Contains(body, `name="sso_keep_links"`) {
 		t.Fatal("the review step did not offer to keep the stranded links")
+	}
+	// A different provider is the dangerous case, so the box starts clear.
+	if strings.Contains(body, `name="sso_keep_links" value="true" checked`) {
+		t.Fatal("the keep-links box was ticked by default")
 	}
 
 	form.Set("wizard_step", pages.SSOStepReview)

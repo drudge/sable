@@ -20,7 +20,9 @@ func (server *Server) reviewZoneConversion(writer http.ResponseWriter, request *
 		return
 	}
 	if !server.authorizeZoneRequest(request, auth.PermissionZonesRead, *current) {
-		apiError(writer, http.StatusForbidden, "permission denied")
+		// The same answer as a zone that doesn't exist, so a scoped
+		// account can't list other zones by probing names.
+		apiError(writer, http.StatusNotFound, "zone was not found")
 		return
 	}
 	if err := zonemodel.CheckPrimaryConversion(*current); err != nil {

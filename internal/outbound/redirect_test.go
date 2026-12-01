@@ -2,8 +2,10 @@ package outbound
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -107,5 +109,30 @@ func TestCheckRedirectRefusesCredentialsAndLoops(t *testing.T) {
 func TestHTTPClientUsesTheRedirectPolicy(t *testing.T) {
 	if HTTPClient(nil, 0, Anywhere).CheckRedirect == nil {
 		t.Fatal("HTTPClient follows redirects with net/http's default policy")
+	}
+}
+
+// Gemini's third review: a 307 or 308 keeps the method and body, and net/http
+// resends the body to whatever host the redirect names. For an OIDC token
+// request that body holds the client secret.
+func TestCheckRedirectRefusesToResendABodyToAnotherHost(t *testing.T) {
+	var body string
+	target := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		contents, _ := io.ReadAll(request.Body)
+		body = string(contents)
+	}))
+	defer target.Close()
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Redirect(writer, request, target.URL+"/token", http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+
+	response, err := redirectingClient(origin).Post(origin.URL+"/token", "application/x-www-form-urlencoded",
+		strings.NewReader("client_secret=SECRET"))
+	if err == nil {
+		response.Body.Close()
+	}
+	if !errors.Is(err, errRedirectBody) || body != "" {
+		t.Fatalf("err = %v, body at the other host = %q; want the redirect refused", err, body)
 	}
 }

@@ -398,6 +398,9 @@ func discoverAddress(ctx context.Context, endpoint, recordType string) (netip.Ad
 	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) {
 		return dialer.DialContext(ctx, network, address)
 	}
+	// The transport is this call's alone; its kept-alive connection would
+	// otherwise sit open until the idle timeout.
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   discoveryTimeout,

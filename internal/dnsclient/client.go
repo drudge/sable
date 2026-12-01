@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/drudge/sable/internal/outbound"
 )
 
 type Request struct {
@@ -209,7 +211,9 @@ func exchangeDoH(
 	timeout time.Duration,
 	tlsConfiguration *tls.Config,
 ) (*dns.Msg, time.Duration, error) {
-	client := &http.Client{Timeout: timeout}
+	// The operator names the server, so any address is fair, but a redirect
+	// gets the same policy as every other outbound client.
+	client := &http.Client{Timeout: timeout, CheckRedirect: outbound.CheckRedirect}
 	if dialIP != "" || tlsConfiguration != nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		if tlsConfiguration != nil {
