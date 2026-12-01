@@ -23,10 +23,33 @@ const (
 	rollbackKeySuffix           = ".restore-rollback.key"
 )
 
+// stagedRestore is the marker startup reads to apply a staged archive. The
+// archive beside it is resealed with Key, a one-time passphrase, so the
+// operator's own passphrase never touches the disk.
 type stagedRestore struct {
-	Passphrase        string `json:"passphrase"`
-	KeepConfiguration bool   `json:"keep_configuration"`
+	Key               string   `json:"key"`
+	KeepConfiguration bool     `json:"keep_configuration"`
+	Sections          []string `json:"sections,omitempty"`
+	DatabaseDriver    string   `json:"database_driver,omitempty"`
+	DatabaseDSN       string   `json:"database_dsn,omitempty"`
+	// Attempts counts the starts that have claimed this restore. A start that
+	// dies mid-apply, from a power cut or a crash the restore itself causes,
+	// leaves the count behind for the next one.
+	Attempts int `json:"attempts,omitempty"`
+	// Passphrase is what markers staged before the one-time key held. It is
+	// only read, so a restore staged by an older binary still applies.
+	Passphrase string `json:"passphrase,omitempty"`
 }
+
+// maximumStagedRestoreAttempts bounds how many starts try one staged restore.
+// The second covers an interrupted first; past that the restore itself is the
+// likely reason those starts died.
+const maximumStagedRestoreAttempts = 2
+
+// errStagedRestoreAbandoned reports a staged restore that earlier starts
+// claimed and never finished. Retrying again would repeat whatever stopped
+// them, so it is dropped and the node boots on the state it rolled back to.
+var errStagedRestoreAbandoned = errors.New("a staged restore was interrupted on an earlier start and has been discarded; stage it again to retry")
 
 type restoreRollback struct {
 	configurationPath string
@@ -72,17 +95,26 @@ func StageRestore(ctx context.Context, options RestoreOptions) (RestoreResult, e
 			return RestoreResult{}, fmt.Errorf("inspect staged restore: %w", err)
 		}
 	}
+	progress.stage("Staging the restore")
+	key, err := oneTimePassphrase()
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	sealed, err := backup.Encode(archive, key)
+	if err != nil {
+		return RestoreResult{}, fmt.Errorf("reseal staged restore: %w", err)
+	}
 	marker, err := json.Marshal(stagedRestore{
-		Passphrase: options.Passphrase, KeepConfiguration: options.KeepConfiguration,
+		Key: key, KeepConfiguration: options.KeepConfiguration, Sections: options.Sections,
+		DatabaseDriver: options.DatabaseDriver, DatabaseDSN: options.DatabaseDSN,
 	})
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("encode staged restore: %w", err)
 	}
-	progress.stage("Staging the restore")
 	if err := ctx.Err(); err != nil {
 		return RestoreResult{}, err
 	}
-	if err := atomicWriteFile(absolutePath+pendingRestoreArchiveSuffix, 0o600, options.Contents); err != nil {
+	if err := atomicWriteFile(absolutePath+pendingRestoreArchiveSuffix, 0o600, sealed); err != nil {
 		return RestoreResult{}, fmt.Errorf("stage restore archive: %w", err)
 	}
 	// The marker lands last. Its presence is the commit record that startup uses,
@@ -102,6 +134,10 @@ func applyStagedRestore(ctx context.Context, configurationPath string) (bool, er
 	applyingMarker := configurationPath + applyingRestoreMarkerSuffix
 	archivePath := configurationPath + pendingRestoreArchiveSuffix
 
+	cleanup := func() {
+		_ = os.Remove(applyingMarker)
+		_ = os.Remove(archivePath)
+	}
 	_, applyingErr := os.Stat(applyingMarker)
 	if applyingErr != nil && !errors.Is(applyingErr, fs.ErrNotExist) {
 		return false, fmt.Errorf("inspect applying restore marker: %w", applyingErr)
@@ -116,10 +152,6 @@ func applyStagedRestore(ctx context.Context, configurationPath string) (bool, er
 			return false, fmt.Errorf("claim pending restore: %w", err)
 		}
 	}
-	cleanup := func() {
-		_ = os.Remove(applyingMarker)
-		_ = os.Remove(archivePath)
-	}
 	marker, err := os.ReadFile(applyingMarker)
 	if err != nil {
 		cleanup()
@@ -130,16 +162,39 @@ func applyStagedRestore(ctx context.Context, configurationPath string) (bool, er
 		cleanup()
 		return false, fmt.Errorf("decode staged restore marker: %w", err)
 	}
+	if staged.Attempts >= maximumStagedRestoreAttempts {
+		// recoverInterruptedRestore has already rolled the last attempt back.
+		cleanup()
+		return false, errStagedRestoreAbandoned
+	}
+	staged.Attempts++
+	if marker, err = json.Marshal(staged); err != nil {
+		cleanup()
+		return false, fmt.Errorf("encode staged restore marker: %w", err)
+	}
+	// The count is durable before the attempt starts, so a start that dies
+	// inside RestoreBackup is still counted.
+	if err := atomicWriteFile(applyingMarker, 0o600, marker); err != nil {
+		cleanup()
+		return false, fmt.Errorf("record staged restore attempt: %w", err)
+	}
 	contents, err := os.ReadFile(archivePath)
 	if err != nil {
 		cleanup()
 		return false, fmt.Errorf("read staged restore archive: %w", err)
 	}
+	passphrase := staged.Key
+	if passphrase == "" {
+		passphrase = staged.Passphrase
+	}
 	_, err = RestoreBackup(ctx, RestoreOptions{
 		ConfigurationPath: configurationPath,
 		Contents:          contents,
-		Passphrase:        staged.Passphrase,
+		Passphrase:        passphrase,
 		KeepConfiguration: staged.KeepConfiguration,
+		Sections:          staged.Sections,
+		DatabaseDriver:    staged.DatabaseDriver,
+		DatabaseDSN:       staged.DatabaseDSN,
 	})
 	cleanup()
 	if err != nil {
@@ -157,11 +212,10 @@ func beginRestoreRollback(ctx context.Context, configurationPath string, skip bo
 	} else if err != nil {
 		return nil, err
 	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("generate rollback passphrase: %w", err)
+	passphrase, err := oneTimePassphrase()
+	if err != nil {
+		return nil, err
 	}
-	passphrase := base64.RawURLEncoding.EncodeToString(secret)
 	contents, err := CreateBackup(ctx, BackupOptions{
 		ConfigurationPath: configurationPath,
 		Passphrase:        passphrase,
@@ -231,6 +285,16 @@ func (rollback *restoreRollback) commit() error {
 	}
 	_ = os.Remove(rollback.archivePath)
 	return nil
+}
+
+// oneTimePassphrase seals an archive that only this node ever reopens: a
+// staged restore or a rollback journal.
+func oneTimePassphrase() (string, error) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return "", fmt.Errorf("generate one-time passphrase: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(secret), nil
 }
 
 func restoreResultFromArchive(archive backup.Archive, sections []string, configurationPath string) RestoreResult {

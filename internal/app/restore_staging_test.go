@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/drudge/sable/internal/backup"
@@ -211,5 +214,141 @@ func TestRecoverInterruptedRestoreUsesTheDurableJournal(t *testing.T) {
 	}
 	if string(contents) != string(original) {
 		t.Fatalf("recovered configuration differs from %s", filepath.Base(configurationPath))
+	}
+}
+
+// The operator's passphrase opens every archive they ever made with it, so it
+// must not sit on disk beside the staged copy. The staged archive is resealed
+// with a one-time key, and the options that shape the restore ride along.
+func TestStageRestoreKeepsThePassphraseOffDiskAndCarriesItsOptions(t *testing.T) {
+	ctx := context.Background()
+	sourcePath := newBackupDeployment(t)
+	sealed, err := CreateBackup(ctx, BackupOptions{ConfigurationPath: sourcePath, Passphrase: backupTestPassphrase})
+	if err != nil {
+		t.Fatalf("CreateBackup() error = %v", err)
+	}
+	sealed = backupWithZoneName(t, sealed, "restored.test")
+	targetPath := newBackupDeployment(t)
+	if _, err := StageRestore(ctx, RestoreOptions{
+		ConfigurationPath: targetPath,
+		Contents:          sealed,
+		Passphrase:        backupTestPassphrase,
+		KeepConfiguration: true,
+		Sections:          []string{backup.SectionZones},
+	}); err != nil {
+		t.Fatalf("StageRestore() error = %v", err)
+	}
+	for _, suffix := range []string{pendingRestoreMarkerSuffix, pendingRestoreArchiveSuffix} {
+		contents, err := os.ReadFile(targetPath + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(contents), backupTestPassphrase) {
+			t.Fatalf("%s holds the operator's passphrase", suffix)
+		}
+	}
+	staged, err := os.ReadFile(targetPath + pendingRestoreArchiveSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.Decode(staged, backupTestPassphrase); err == nil {
+		t.Fatal("staged archive still opens with the operator's passphrase")
+	}
+	var marker stagedRestore
+	contents, _ := os.ReadFile(targetPath + pendingRestoreMarkerSuffix)
+	if err := json.Unmarshal(contents, &marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker.Key == "" || marker.Passphrase != "" || !slices.Equal(marker.Sections, []string{backup.SectionZones}) {
+		t.Fatalf("marker = %+v", marker)
+	}
+	if applied, err := applyStagedRestore(ctx, targetPath); err != nil || !applied {
+		t.Fatalf("applyStagedRestore() = %t, %v", applied, err)
+	}
+	assertOnlyZone(t, targetPath, "restored.test")
+}
+
+// A restore that kills the node while it applies used to be claimed again on
+// every start, crashing it in a loop. After one retry it is discarded.
+func TestApplyStagedRestoreGivesUpAfterRepeatedInterruptedStarts(t *testing.T) {
+	ctx := context.Background()
+	sourcePath := newBackupDeployment(t)
+	sealed, err := CreateBackup(ctx, BackupOptions{ConfigurationPath: sourcePath, Passphrase: backupTestPassphrase})
+	if err != nil {
+		t.Fatalf("CreateBackup() error = %v", err)
+	}
+	sealed = backupWithZoneName(t, sealed, "never.test")
+	targetPath := newBackupDeployment(t)
+	if _, err := StageRestore(ctx, RestoreOptions{
+		ConfigurationPath: targetPath, Contents: sealed, Passphrase: backupTestPassphrase, KeepConfiguration: true,
+	}); err != nil {
+		t.Fatalf("StageRestore() error = %v", err)
+	}
+	var marker stagedRestore
+	contents, _ := os.ReadFile(targetPath + pendingRestoreMarkerSuffix)
+	if err := json.Unmarshal(contents, &marker); err != nil {
+		t.Fatal(err)
+	}
+	marker.Attempts = maximumStagedRestoreAttempts
+	contents, _ = json.Marshal(marker)
+	if err := os.WriteFile(targetPath+applyingRestoreMarkerSuffix, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(targetPath + pendingRestoreMarkerSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := applyStagedRestore(ctx, targetPath); applied || !errors.Is(err, errStagedRestoreAbandoned) {
+		t.Fatalf("applyStagedRestore() = %t, %v; want it abandoned", applied, err)
+	}
+	assertOnlyZone(t, targetPath, "example.test")
+	for _, suffix := range []string{applyingRestoreMarkerSuffix, pendingRestoreArchiveSuffix} {
+		if _, err := os.Stat(targetPath + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s remains: %v", suffix, err)
+		}
+	}
+	if applied, err := applyStagedRestore(ctx, targetPath); applied || err != nil {
+		t.Fatalf("next start = %t, %v; want nothing to do", applied, err)
+	}
+}
+
+// Restoring cluster state or ACME material leaves exactly the archive's files,
+// so neither a restore nor the rollback of a failed one keeps the node's old
+// membership or certificates around. A directory that holds the configuration
+// or the database is never pruned.
+func TestRestoreRemovesStaleClusterAndACMEFiles(t *testing.T) {
+	ctx := context.Background()
+	sourcePath := newBackupDeployment(t)
+	sealed, err := CreateBackup(ctx, BackupOptions{ConfigurationPath: sourcePath, Passphrase: backupTestPassphrase})
+	if err != nil {
+		t.Fatalf("CreateBackup() error = %v", err)
+	}
+	targetPath := newBackupDeployment(t)
+	data := filepath.Join(filepath.Dir(targetPath), "data")
+	staleCluster := filepath.Join(data, "cluster", "node-key.pem")
+	staleACME := filepath.Join(data, "tls", "acme", "certificates", "old.pem")
+	writeBackupFile(t, staleCluster, "old node key")
+	writeBackupFile(t, staleACME, "old certificate")
+	if _, err := RestoreBackup(ctx, RestoreOptions{
+		ConfigurationPath: targetPath, Contents: sealed, Passphrase: backupTestPassphrase, KeepConfiguration: true,
+	}); err != nil {
+		t.Fatalf("RestoreBackup() error = %v", err)
+	}
+	for _, stale := range []string{staleCluster, staleACME} {
+		if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s survived the restore: %v", stale, err)
+		}
+	}
+	for _, kept := range []string{filepath.Join(data, "cluster", "cluster.json"), filepath.Join(data, "tls", "acme", "account.key")} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("restored %s missing: %v", kept, err)
+		}
+	}
+
+	written := map[string]struct{}{}
+	if err := pruneRestoredTree(data, written, []string{filepath.Join(data, "sable.db")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "sable.db")); err != nil {
+		t.Fatalf("pruning a directory holding the database deleted it: %v", err)
 	}
 }

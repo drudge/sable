@@ -78,16 +78,14 @@ func (runtime *Runtime) authoritativeResponseFor(request *dns.Msg, queryName str
 		response.Rcode = dns.RcodeNameError
 		response.Ns = chain.dangling.nameErrorAuthority(chain.danglingName, requestWantsDNSSEC(request), now)
 	}
+	if chain.noData != nil {
+		// RFC 2308 section 2.2: a chain ending on a name with nothing of the
+		// asked type is NODATA for that last name, so the authority carries
+		// its zone's SOA and, when signed, the proof that the type is absent.
+		response.Ns = chain.noData.noDataAuthority(chain.noDataName, chain.noDataWildcard, requestWantsDNSSEC(request), now)
+	}
 	if len(response.Answer) == 0 {
-		response.Ns = cloneRecords(zone.soa, "", now)
-		if requestWantsDNSSEC(request) && zone.signed {
-			response.Ns = append(response.Ns, zone.signaturesFor(zone.name, dns.TypeSOA, "", now)...)
-			if wildcardOwner != "" {
-				response.Ns = append(response.Ns, zone.wildcardNoDataProof(queryName, wildcardOwner, now)...)
-			} else {
-				response.Ns = append(response.Ns, zone.negativeProof(queryName, true, now)...)
-			}
-		}
+		response.Ns = zone.noDataAuthority(queryName, wildcardOwner, requestWantsDNSSEC(request), now)
 	} else if requestWantsDNSSEC(request) && zone.signed && question.Qtype != dns.TypeRRSIG && question.Qtype != dns.TypeANY {
 		zone.signAnswer(response, chain, queryName, wildcardOwner, now)
 	}
@@ -128,6 +126,22 @@ func (zone *authoritativeZone) nameErrorAuthority(name string, wantsDNSSEC bool,
 	return authority
 }
 
+// noDataAuthority is the authority section of a NODATA answer for name: the
+// zone's SOA and, for a signed zone and a DNSSEC client, the proof that the
+// type is absent, taken from the wildcard the name expanded from if any.
+func (zone *authoritativeZone) noDataAuthority(name, wildcardOwner string, wantsDNSSEC bool, now time.Time) []dns.RR {
+	authority := cloneRecords(zone.soa, "", now)
+	if wantsDNSSEC && zone.signed {
+		authority = append(authority, zone.signaturesFor(zone.name, dns.TypeSOA, "", now)...)
+		if wildcardOwner != "" {
+			authority = append(authority, zone.wildcardNoDataProof(name, wildcardOwner, now)...)
+		} else {
+			authority = append(authority, zone.negativeProof(name, true, now)...)
+		}
+	}
+	return authority
+}
+
 // signAnswer adds the signatures for every RRset in a signed zone's answer,
 // and the proofs for any wildcard the answer was expanded from.
 func (zone *authoritativeZone) signAnswer(response *dns.Msg, chain cnameChain, queryName, wildcardOwner string, now time.Time) {
@@ -148,7 +162,9 @@ func (zone *authoritativeZone) signAnswer(response *dns.Msg, chain cnameChain, q
 		if !signer.signed {
 			continue
 		}
-		response.Answer = append(response.Answer, signer.signaturesFor(owner, answer.Header().Rrtype, queryName, now)...)
+		// A wildcard's RRSIG is served under the name it answered for, which
+		// for a chased hop is the hop's own name, not the question's.
+		response.Answer = append(response.Answer, signer.signaturesFor(owner, answer.Header().Rrtype, owner, now)...)
 	}
 	if wildcardOwner != "" {
 		response.Ns = append(response.Ns, zone.wildcardAnswerProof(queryName, now)...)
@@ -184,12 +200,15 @@ type chainHop struct {
 // cnameChain records what following an alias chain through this node's own zones
 // added to an answer: which zone owns each hop, so DNSSEC signs with the right
 // keys, which hops came from a wildcard, and whether the chain dead-ended on a
-// name that does not exist.
+// name that does not exist or on one with nothing of the asked type.
 type cnameChain struct {
-	zones        map[string]*authoritativeZone
-	wildcards    []chainHop
-	dangling     *authoritativeZone
-	danglingName string
+	zones          map[string]*authoritativeZone
+	wildcards      []chainHop
+	dangling       *authoritativeZone
+	danglingName   string
+	noData         *authoritativeZone
+	noDataName     string
+	noDataWildcard string
 }
 
 // chaseCNAME follows an alias chain across the zones this node is authoritative
@@ -228,6 +247,7 @@ func (runtime *Runtime) chaseCNAME(response *dns.Msg, owner string, aliases []dn
 		if len(answers) == 0 {
 			// The name exists but holds nothing of the requested type, which is a
 			// NODATA answer carrying just the chain we have so far.
+			chain.noData, chain.noDataName, chain.noDataWildcard = zone, target, wildcardOwner
 			return chain
 		}
 		response.Answer = append(response.Answer, answers...)
@@ -343,6 +363,11 @@ func (runtime *Runtime) authoritativeZoneFor(name string) *authoritativeZone {
 	return nil
 }
 
+// wildcardRecords finds the wildcard that answers for name, which only the
+// one directly below name's closest encloser can (RFC 4592 section 2.2.1). A
+// name that exists between them, an empty non-terminal included, is the
+// closest encloser, and a wildcard further up says nothing about names below
+// it.
 func (zone *authoritativeZone) wildcardRecords(name string, now time.Time) (map[uint16][]authoritativeRecord, string) {
 	for current := name; current != zone.name; {
 		separator := strings.IndexByte(current, '.')
@@ -352,6 +377,9 @@ func (zone *authoritativeZone) wildcardRecords(name string, now time.Time) (map[
 		current = current[separator+1:]
 		if records := zone.records["*."+current]; hasActiveRecords(records, now) {
 			return records, "*." + current
+		}
+		if _, exists := zone.owners[current]; exists {
+			return nil, ""
 		}
 	}
 	return nil, ""
