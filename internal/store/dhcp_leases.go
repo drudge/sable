@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS sable_dhcp_lease_seqs (
 // leases in.
 func (store *Store) migrateDHCPLeases(ctx context.Context) error {
 	for _, statement := range dhcpLeaseTables() {
-		if _, err := store.database.ExecContext(ctx, statement); err != nil {
+		if _, err := store.exec(ctx, statement); err != nil {
 			return err
 		}
 	}
@@ -430,7 +430,7 @@ func scanDHCPLease(rows *sql.Rows) (DHCPLease, error) {
 // the retention ago. Active leases are kept whatever their expiry: the server
 // marks them expired first, and only the owner may.
 func (store *Store) PruneDHCPLeases(ctx context.Context, now time.Time) (int64, error) {
-	result, err := store.database.ExecContext(ctx, "DELETE FROM sable_dhcp_leases WHERE state <> "+
+	result, err := store.exec(ctx, "DELETE FROM sable_dhcp_leases WHERE state <> "+
 		store.placeholder(1)+" AND expires_at_ns < "+store.placeholder(2),
 		string(DHCPLeaseActive), unixNanos(now.Add(-dhcpLeaseRetention)))
 	if err != nil {

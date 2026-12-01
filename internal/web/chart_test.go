@@ -53,7 +53,10 @@ func (fake *fakeStatsStore) RecordQueryStats(_ context.Context, buckets []store.
 		stored.CacheMisses += bucket.CacheMisses
 		fake.buckets[bucket.Start.Unix()] = stored
 	}
-	fake.totals = totals
+	// Totals arrive as deltas, the way the database adds them.
+	sum := lifetimeFromStore(fake.totals)
+	sum.add(lifetimeFromStore(totals))
+	fake.totals = sum.storeTotals()
 	return nil
 }
 
@@ -383,6 +386,34 @@ func TestStatsHistoryRetriesAFailedFlush(t *testing.T) {
 	}
 	if backing.totals.Queries != 15 {
 		t.Fatalf("stored totals = %+v", backing.totals)
+	}
+}
+
+// Nodes sharing one database each add what they counted. Writing absolute
+// totals let the last node to flush erase every other node's share.
+func TestStatsHistoryNodesSharingAStoreAddTheirTotals(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backing := newFakeStatsStore()
+	at := time.Now().Truncate(time.Minute)
+	for range 2 {
+		node := newStatsHistory(nil, config.Defaults().Statistics.Retention.Duration)
+		if err := node.attach(ctx, backing); err != nil {
+			t.Fatalf("attach() error = %v", err)
+		}
+		node.record(at, dnsserver.Stats{})
+		node.record(at.Add(time.Second), dnsserver.Stats{Queries: 10, Blocked: 2})
+		if err := node.flush(ctx); err != nil {
+			t.Fatalf("flush() error = %v", err)
+		}
+		// Nothing new since the last flush adds nothing.
+		if err := node.flush(ctx); err != nil {
+			t.Fatalf("flush() error = %v", err)
+		}
+	}
+	if backing.totals.Queries != 20 || backing.totals.Blocked != 4 {
+		t.Fatalf("shared totals = %+v, want both nodes' 10 queries and 2 blocked", backing.totals)
 	}
 }
 

@@ -77,7 +77,7 @@ func (store *Store) applyMigrations(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	if _, err := store.database.ExecContext(ctx, `
+	if _, err := store.exec(ctx, `
 CREATE TABLE IF NOT EXISTS `+schemaVersionTable+` (
     version INTEGER PRIMARY KEY,
     description TEXT NOT NULL,
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS `+schemaVersionTable+` (
 		if err := step.apply(store, ctx); err != nil {
 			return fmt.Errorf("schema step %d (%s): %w", step.version, step.description, err)
 		}
-		if _, err := store.database.ExecContext(ctx,
+		if _, err := store.exec(ctx,
 			"INSERT INTO "+schemaVersionTable+" (version, description, applied_at) VALUES ("+store.placeholders(3)+")",
 			step.version, step.description, time.Now().UTC(),
 		); err != nil {
@@ -179,7 +179,7 @@ ON sable_server_log (occurred_at)`}
 	statements = append(statements, trustAnchorTables()...)
 	statements = append(statements, store.zoneTables()...)
 	for _, statement := range statements {
-		if _, err := store.database.ExecContext(ctx, statement); err != nil {
+		if _, err := store.exec(ctx, statement); err != nil {
 			return err
 		}
 	}
@@ -225,7 +225,7 @@ func (store *Store) migrateClientIdentityKindSchema(ctx context.Context) error {
 		if exists {
 			continue
 		}
-		if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_client_identity ADD COLUMN "+column.name+" "+column.definition); err != nil {
+		if _, err := store.exec(ctx, "ALTER TABLE sable_client_identity ADD COLUMN "+column.name+" "+column.definition); err != nil {
 			return fmt.Errorf("add client identity %s: %w", column.name, err)
 		}
 	}
@@ -245,7 +245,7 @@ func (store *Store) migrateQueryLogSchema(ctx context.Context) error {
 			return err
 		}
 		if !exists {
-			if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_query_log ADD COLUMN "+column.name+" "+column.definition); err != nil {
+			if _, err := store.exec(ctx, "ALTER TABLE sable_query_log ADD COLUMN "+column.name+" "+column.definition); err != nil {
 				return fmt.Errorf("add query log %s: %w", column.name, err)
 			}
 		}
@@ -266,7 +266,7 @@ SET client_ip_key = LOWER(client_ip), name_key = RTRIM(LOWER(name), '.')
 WHERE id > ` + store.placeholder(1) + ` AND id <= ` + store.placeholder(2) + `
   AND (client_ip_key = '' OR name_key = '')`
 	for after := oldest.Int64 - 1; newest.Valid && after < newest.Int64; after += queryLogBackfillChunk {
-		if _, err := store.database.ExecContext(ctx, statement, after, after+queryLogBackfillChunk); err != nil {
+		if _, err := store.exec(ctx, statement, after, after+queryLogBackfillChunk); err != nil {
 			return fmt.Errorf("backfill query log search keys: %w", err)
 		}
 	}
@@ -285,7 +285,7 @@ func (store *Store) migrateQueryLogIndexes(ctx context.Context) error {
 	}
 	// The rollup primary key already leads with bucket_start, so this index
 	// only cost every batch an extra write.
-	_, err := store.database.ExecContext(ctx, "DROP INDEX IF EXISTS sable_query_log_rollup_bucket_idx")
+	_, err := store.exec(ctx, "DROP INDEX IF EXISTS sable_query_log_rollup_bucket_idx")
 	return err
 }
 
@@ -297,7 +297,7 @@ func (store *Store) migrateQueryLogIndexes(ctx context.Context) error {
 // so there it is a plain CREATE INDEX.
 func (store *Store) createIndexConcurrently(ctx context.Context, name, definition string) (bool, error) {
 	if store.driver != "postgres" {
-		if _, err := store.database.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS "+name+" "+definition); err != nil {
+		if _, err := store.exec(ctx, "CREATE INDEX IF NOT EXISTS "+name+" "+definition); err != nil {
 			return false, fmt.Errorf("build %s: %w", name, err)
 		}
 		return true, nil
@@ -314,11 +314,11 @@ WHERE index_class.relname = $1 AND index_class.relnamespace = to_regnamespace(cu
 	case valid:
 		return false, nil
 	default:
-		if _, err := store.database.ExecContext(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+name); err != nil {
+		if _, err := store.exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+name); err != nil {
 			return false, fmt.Errorf("drop unfinished %s: %w", name, err)
 		}
 	}
-	if _, err := store.database.ExecContext(ctx, "CREATE INDEX CONCURRENTLY IF NOT EXISTS "+name+" "+definition); err != nil {
+	if _, err := store.exec(ctx, "CREATE INDEX CONCURRENTLY IF NOT EXISTS "+name+" "+definition); err != nil {
 		return false, fmt.Errorf("build %s: %w", name, err)
 	}
 	return true, nil

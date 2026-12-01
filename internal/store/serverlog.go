@@ -55,7 +55,7 @@ func (store *Store) WriteServerLogEntries(ctx context.Context, entries []serverl
 }
 
 func (store *Store) PruneServerLogEntries(ctx context.Context, before time.Time) error {
-	if _, err := store.database.ExecContext(
+	if _, err := store.exec(
 		ctx,
 		"DELETE FROM sable_server_log WHERE occurred_at < "+store.placeholder(1),
 		before.UTC(),

@@ -17,7 +17,7 @@ import (
 // migrateDHCPLeaseRecovery is schema step 3: where a node keeps how far it
 // has taken its own leases back after its counter started over.
 func (store *Store) migrateDHCPLeaseRecovery(ctx context.Context) error {
-	_, err := store.database.ExecContext(ctx, `
+	_, err := store.exec(ctx, `
 CREATE TABLE IF NOT EXISTS sable_dhcp_lease_recovery (
     node_id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL
@@ -84,7 +84,7 @@ func (store *Store) AdvanceDHCPLeaseRecovery(ctx context.Context, nodeID string,
 	if done {
 		statement, arguments = "DELETE FROM sable_dhcp_lease_recovery WHERE node_id = "+store.placeholders(1), []any{nodeID}
 	}
-	if _, err := store.database.ExecContext(ctx, statement, arguments...); err != nil {
+	if _, err := store.exec(ctx, statement, arguments...); err != nil {
 		return fmt.Errorf("advance DHCP lease recovery: %w", err)
 	}
 	return nil

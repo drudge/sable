@@ -152,3 +152,84 @@ func TestCompactQueryLogRollupsWaitsForBlockedClientHistory(t *testing.T) {
 		t.Fatalf("hour tier filled before blocked clients were counted (%t, %v)", found, err)
 	}
 }
+
+// Compaction reads a chunk's sums before the transaction that writes them, and
+// retention can prune in between. The chunk must not bring back sums of the
+// minutes that prune deleted, or move the tier's start back below the prune,
+// or reads would count history that is gone.
+func TestCompactionOvertakenByAPruneKeepsTheTiersHonest(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	random := rand.New(rand.NewSource(11))
+	events := make([]querylog.Event, 0, 2000)
+	for range 2000 {
+		events = append(events, blockingEvent(now.Add(-time.Duration(random.Int63n(int64(80*time.Hour)))), "10.0.7.16", "www.example.org.", querylog.SourceUpstream))
+	}
+	opened := openQueryLogStore(t, events)
+	for _, key := range []string{blockedClientRollupSinceKey, blockedSourceRollupSinceKey} {
+		if _, err := opened.database.ExecContext(ctx, "UPDATE sable_metadata SET value = ? WHERE key = ?", now.Add(-100*time.Hour).Format(time.RFC3339Nano), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := opened.database.ExecContext(ctx, "INSERT INTO sable_metadata (key, value) VALUES (?, ?)", blockedClientBackfilledKey, now.Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+
+	cutoff := now.Add(-50*time.Hour - 23*time.Minute)
+	pruned := false
+	opened.compactionSummed = func(tier rollupTier, start, end time.Time) {
+		if pruned || tier.table != hourRollupTier.table || !start.Before(cutoff) {
+			return
+		}
+		pruned = true
+		if err := opened.PruneQueryEvents(ctx, cutoff); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := opened.CompactQueryLogRollups(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if !pruned {
+		t.Fatal("the prune never ran inside a compaction chunk")
+	}
+
+	floor := cutoff.Truncate(time.Minute).Truncate(time.Hour).Add(time.Hour)
+	for _, tier := range rollupTiers {
+		var stale int
+		if err := opened.database.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tier.table+" WHERE bucket_start < ?", floor).Scan(&stale); err != nil {
+			t.Fatal(err)
+		}
+		if stale != 0 {
+			t.Errorf("%s holds %d rows below the prune", tier.table, stale)
+		}
+		coverage, found, err := opened.tierCoverage(ctx, tier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found && coverage.from.Before(floor) {
+			t.Errorf("%s claims coverage from %s, below the prune at %s", tier.table, coverage.from, floor)
+		}
+	}
+
+	since := now.Add(-79 * time.Hour)
+	withTiers, err := opened.QueryLogInsights(ctx, since, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range rollupTiers {
+		for _, key := range []string{tier.fromKey, tier.untilKey} {
+			if _, err := opened.database.ExecContext(ctx, "DELETE FROM sable_metadata WHERE key = ?", key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fromMinutes, err := opened.QueryLogInsights(ctx, since, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%+v", withTiers) != fmt.Sprintf("%+v", fromMinutes) {
+		t.Fatalf("tiers answer\n%+v\nbut the minutes answer\n%+v", withTiers, fromMinutes)
+	}
+}

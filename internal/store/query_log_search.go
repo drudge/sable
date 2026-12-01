@@ -61,7 +61,7 @@ func (store *Store) createQueryLogSearch(ctx context.Context) error {
 		// BuildQueryLogSearch.
 		return nil
 	}
-	if _, err := store.database.ExecContext(ctx, `
+	if _, err := store.exec(ctx, `
 CREATE VIRTUAL TABLE IF NOT EXISTS `+queryLogSearchTable+` USING fts5(
     domain, client, answers,
     content='', contentless_delete=1, tokenize='trigram'
@@ -278,7 +278,7 @@ func (store *Store) buildPostgresQueryLogSearch(ctx context.Context) (bool, erro
 	if !store.postgresSearchTried.CompareAndSwap(false, true) {
 		return false, nil
 	}
-	if _, err := store.database.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS pg_trgm"); err != nil {
+	if _, err := store.exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_trgm"); err != nil {
 		return false, fmt.Errorf("enable pg_trgm for query log search: %w", err)
 	}
 	built := false

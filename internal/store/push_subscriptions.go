@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS sable_push_subscriptions (
 // SavePushSubscription remembers a browser that asked for Insights alerts. A
 // browser that subscribes again replaces what was known about it.
 func (store *Store) SavePushSubscription(ctx context.Context, subscription webpush.Subscription) error {
-	_, err := store.database.ExecContext(ctx, `
+	_, err := store.exec(ctx, `
 INSERT INTO sable_push_subscriptions (endpoint, p256dh, auth, label, created_by, created_at)
 VALUES (`+store.placeholders(6)+`)
 ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
@@ -60,7 +60,7 @@ func (store *Store) PushSubscriptions(ctx context.Context) ([]webpush.Subscripti
 // DeletePushSubscription forgets a browser, because someone removed it or its
 // push service said it is gone.
 func (store *Store) DeletePushSubscription(ctx context.Context, endpoint string) error {
-	if _, err := store.database.ExecContext(ctx, "DELETE FROM sable_push_subscriptions WHERE endpoint = "+store.placeholder(1), endpoint); err != nil {
+	if _, err := store.exec(ctx, "DELETE FROM sable_push_subscriptions WHERE endpoint = "+store.placeholder(1), endpoint); err != nil {
 		return fmt.Errorf("delete push subscription: %w", err)
 	}
 	return nil
