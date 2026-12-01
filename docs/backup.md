@@ -78,19 +78,28 @@ archive's unencrypted envelope header in the browser and reports which host it
 came from, when it was taken, and which Sable release wrote it. A file that is
 not a backup is called out at that point rather than after an upload.
 
-Restoring takes the file and its passphrase, validates it, and stages both in
-files readable only by the Sable service account. Sable keeps serving the state
-it already had, and the panel offers a controlled restart after staging. Before
-the restarted process opens listeners, databases, or configuration watchers, it
-applies the zones, users, roles, API tokens, secrets, trust anchors,
-configuration, and key material.
+Restoring takes the file and its passphrase, validates it, and stages it in
+files readable only by the Sable service account. The staged copy is resealed
+with a one-time key, so your passphrase is never written to disk. Sable keeps
+serving the state it already had, and the panel offers a controlled restart
+after staging. Before the restarted process opens listeners, databases, or
+configuration watchers, it applies the zones, users, roles, API tokens,
+secrets, trust anchors, configuration, and key material.
 
 Startup first creates a sealed rollback archive of the deployment already on
 the node. Restored files use synchronized temporary files and atomic renames. A
 failure in any later section restores the rollback archive, and its durable
 marker lets the next startup recover the old deployment if the process or host
 was interrupted midway through the operation. The staged archive and its
-passphrase are removed after either a successful apply or a recovered failure.
+one-time key are removed after either a successful apply or a recovered failure.
+A restore that two starts in a row claimed without finishing is discarded on
+the third and logged, so a restore that crashes the node cannot keep it in a
+restart loop. Stage it again to retry.
+
+Restoring cluster state or certificates leaves the cluster data directory and
+the ACME storage directory holding exactly the archive's files. Anything the
+node had there before is removed, unless that directory also holds the
+configuration, the secret key, the backup directory, or the SQLite database.
 
 **Keep this node's configuration** restores the data but leaves the local
 `sable.toml` alone. Use it when the target node's listeners, storage, and paths
