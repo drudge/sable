@@ -123,7 +123,7 @@ VALUES (`+store.placeholders(6)+`)`, provider, subject, userID, issuer, now.UTC(
 // issuer on a link made before Sable kept one, so the next sign-in is held to
 // it; a link that already names an issuer keeps it.
 func (store *Store) TouchIdentity(ctx context.Context, provider, issuer, subject string, now time.Time) error {
-	if _, err := store.database.ExecContext(ctx,
+	if _, err := store.exec(ctx,
 		"UPDATE sable_user_identities SET last_login_at = "+store.placeholder(1)+
 			", issuer = CASE WHEN issuer = '' THEN "+store.placeholder(2)+" ELSE issuer END"+
 			" WHERE provider = "+store.placeholder(3)+" AND subject = "+store.placeholder(4),
@@ -165,7 +165,7 @@ func (store *Store) IdentitiesUnderOtherIssuers(ctx context.Context, provider, i
 // hold such a link to whichever issuer signs it in first, which after a
 // provider change is a different provider. It reports how many it bound.
 func (store *Store) BindUnboundIdentities(ctx context.Context, provider, issuer string) (int, error) {
-	result, err := store.database.ExecContext(ctx,
+	result, err := store.exec(ctx,
 		"UPDATE sable_user_identities SET issuer = "+store.placeholder(1)+
 			" WHERE provider = "+store.placeholder(2)+" AND issuer = ''",
 		issuer, provider)
@@ -184,7 +184,7 @@ func (store *Store) BindUnboundIdentities(ctx context.Context, provider, issuer 
 // address": the subjects are the same people, so their links follow. It
 // reports how many links moved.
 func (store *Store) MoveIdentitiesToIssuer(ctx context.Context, provider, issuer string) (int, error) {
-	result, err := store.database.ExecContext(ctx,
+	result, err := store.exec(ctx,
 		"UPDATE sable_user_identities SET issuer = "+store.placeholder(1)+
 			" WHERE provider = "+store.placeholder(2)+" AND issuer <> "+store.placeholder(3),
 		issuer, provider, issuer)
@@ -489,7 +489,7 @@ func (store *Store) UpdateFederatedProfile(ctx context.Context, userID int64, di
 	// Each value is bound twice because SQLite placeholders are positional:
 	// the same index cannot be referenced from two places the way $1 can in
 	// PostgreSQL, so the argument list repeats instead.
-	if _, err := store.database.ExecContext(ctx, `
+	if _, err := store.exec(ctx, `
 UPDATE sable_user_profiles
 SET display_name = CASE WHEN `+store.placeholder(1)+` = '' THEN display_name ELSE `+store.placeholder(2)+` END,
     email = CASE WHEN `+store.placeholder(3)+` = '' THEN email ELSE `+store.placeholder(4)+` END,

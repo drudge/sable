@@ -90,7 +90,7 @@ func (store *Store) migrateZoneRecordSchema(ctx context.Context) error {
 	if err := store.ensureZoneRecordKeys(ctx, !hasRecordKey); err != nil {
 		return err
 	}
-	if _, err := store.database.ExecContext(ctx, `
+	if _, err := store.exec(ctx, `
 CREATE UNIQUE INDEX IF NOT EXISTS sable_zone_records_key_idx
 ON sable_zone_records (zone_name, record_key)`); err != nil {
 		return fmt.Errorf("create zone record key index: %w", err)
@@ -109,7 +109,7 @@ func (store *Store) migrateZoneRecordSourceSchema(ctx context.Context) error {
 	if exists {
 		return nil
 	}
-	if _, err := store.database.ExecContext(ctx,
+	if _, err := store.exec(ctx,
 		"ALTER TABLE sable_zone_records ADD COLUMN source TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("add zone record source: %w", err)
 	}
@@ -127,7 +127,7 @@ func (store *Store) migrateZoneValidationSchema(ctx context.Context) error {
 	if exists {
 		return nil
 	}
-	if _, err := store.database.ExecContext(ctx,
+	if _, err := store.exec(ctx,
 		"ALTER TABLE sable_zones ADD COLUMN dnssec_validation_disabled BOOLEAN NOT NULL DEFAULT FALSE"); err != nil {
 		return fmt.Errorf("add zone DNSSEC validation switch: %w", err)
 	}
@@ -145,7 +145,7 @@ func (store *Store) migrateZoneAliasSchema(ctx context.Context) error {
 	if exists {
 		return nil
 	}
-	if _, err := store.database.ExecContext(ctx,
+	if _, err := store.exec(ctx,
 		"ALTER TABLE sable_zones ADD COLUMN alias_zone TEXT NOT NULL DEFAULT ''"); err != nil {
 		return fmt.Errorf("add zone alias source: %w", err)
 	}
@@ -164,7 +164,7 @@ func (store *Store) migrateZoneCatalogSchema(ctx context.Context) error {
 		if exists {
 			continue
 		}
-		if _, err := store.database.ExecContext(ctx,
+		if _, err := store.exec(ctx,
 			"ALTER TABLE sable_zones ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add zone %s: %w", column, err)
 		}
@@ -178,7 +178,7 @@ func (store *Store) migrateZoneIdentitySchema(ctx context.Context) error {
 		return err
 	}
 	if !hasID {
-		if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_zones ADD COLUMN id TEXT"); err != nil {
+		if _, err := store.exec(ctx, "ALTER TABLE sable_zones ADD COLUMN id TEXT"); err != nil {
 			return fmt.Errorf("add zone identity: %w", err)
 		}
 	}
@@ -207,15 +207,15 @@ func (store *Store) migrateZoneIdentitySchema(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := store.database.ExecContext(ctx, "UPDATE sable_zones SET id = "+store.placeholder(1)+" WHERE name = "+store.placeholder(2), id, name); err != nil {
+		if _, err := store.exec(ctx, "UPDATE sable_zones SET id = "+store.placeholder(1)+" WHERE name = "+store.placeholder(2), id, name); err != nil {
 			return fmt.Errorf("backfill identity for zone %q: %w", name, err)
 		}
 	}
-	if _, err := store.database.ExecContext(ctx, "CREATE UNIQUE INDEX IF NOT EXISTS sable_zones_id_idx ON sable_zones (id)"); err != nil {
+	if _, err := store.exec(ctx, "CREATE UNIQUE INDEX IF NOT EXISTS sable_zones_id_idx ON sable_zones (id)"); err != nil {
 		return fmt.Errorf("index zone identities: %w", err)
 	}
 	if store.driver == "postgres" && !hasID {
-		if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_zones ALTER COLUMN id SET NOT NULL"); err != nil {
+		if _, err := store.exec(ctx, "ALTER TABLE sable_zones ALTER COLUMN id SET NOT NULL"); err != nil {
 			return fmt.Errorf("require zone identities: %w", err)
 		}
 	}

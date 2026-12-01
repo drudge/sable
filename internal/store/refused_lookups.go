@@ -22,10 +22,10 @@ func (store *Store) RefusedLookups(ctx context.Context, since time.Time) ([]quer
 SELECT client_ip, name, occurred_at
 FROM sable_query_log`+store.queryLogTimeIndex()+`
 WHERE occurred_at >= `+store.placeholder(1)+` AND response_code = `+store.placeholder(2)+`
-  AND decision LIKE `+store.placeholder(3)+`
+  AND decision LIKE `+store.placeholder(3)+` ESCAPE '\'
 ORDER BY occurred_at DESC
 LIMIT `+store.placeholder(4),
-		since.UTC(), dns.RcodeRefused, `%"resolver":"`+string(querylog.ResolverNotAllowed)+`"%`, maximumRefusedLookups)
+		since.UTC(), dns.RcodeRefused, "%"+escapeLike(`"resolver":"`+string(querylog.ResolverNotAllowed)+`"`)+"%", maximumRefusedLookups)
 	if err != nil {
 		return nil, fmt.Errorf("read refused lookups: %w", err)
 	}

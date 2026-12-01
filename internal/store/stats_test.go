@@ -17,7 +17,7 @@ func openStatsStore(t *testing.T) *Store {
 	return opened
 }
 
-func TestQueryStatsAccumulateBucketsAndReplaceTotals(t *testing.T) {
+func TestQueryStatsAccumulateBucketsAndTotals(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -31,9 +31,11 @@ func TestQueryStatsAccumulateBucketsAndReplaceTotals(t *testing.T) {
 	}
 	// A second write for the same minute tops the bucket up instead of
 	// replacing it, which is what a partial flush before shutdown produces.
+	// Totals are deltas too: two nodes sharing a database each add their own
+	// count rather than overwriting the other's.
 	if err := opened.RecordQueryStats(ctx, []QueryStatsBucket{
 		{Start: minute, QueryStatsDelta: QueryStatsDelta{Queries: 5, Blocked: 2}},
-	}, QueryStatsTotals{Queries: 15, NoError: 8, CacheHits: 4, Blocked: 2}); err != nil {
+	}, QueryStatsTotals{Queries: 5, Blocked: 2}); err != nil {
 		t.Fatalf("RecordQueryStats() error = %v", err)
 	}
 
@@ -55,8 +57,15 @@ func TestQueryStatsAccumulateBucketsAndReplaceTotals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryStatsTotals() error = %v", err)
 	}
-	if totals.Queries != 15 || totals.Blocked != 2 {
+	if totals.Queries != 15 || totals.Blocked != 2 || totals.NoError != 8 || totals.CacheHits != 4 {
 		t.Fatalf("totals = %+v", totals)
+	}
+	// A flush with no bucket activity still adds its totals.
+	if err := opened.RecordQueryStats(ctx, nil, QueryStatsTotals{Queries: 1, Failures: 1}); err != nil {
+		t.Fatalf("RecordQueryStats() error = %v", err)
+	}
+	if totals, err = opened.QueryStatsTotals(ctx); err != nil || totals.Queries != 16 || totals.Failures != 1 {
+		t.Fatalf("totals = %+v, %v", totals, err)
 	}
 }
 

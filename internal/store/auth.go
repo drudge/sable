@@ -127,7 +127,7 @@ func (store *Store) migrateAuthenticationSchema(ctx context.Context) error {
 		return err
 	}
 	if !hasEmail {
-		if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_user_profiles ADD COLUMN email TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := store.exec(ctx, "ALTER TABLE sable_user_profiles ADD COLUMN email TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add user profile email: %w", err)
 		}
 	}
@@ -139,7 +139,7 @@ func (store *Store) migrateAuthenticationSchema(ctx context.Context) error {
 		return err
 	}
 	if !hasPasswordLogin {
-		if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_user_profiles ADD COLUMN password_login BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
+		if _, err := store.exec(ctx, "ALTER TABLE sable_user_profiles ADD COLUMN password_login BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
 			return fmt.Errorf("add user profile password login: %w", err)
 		}
 	}
@@ -150,7 +150,7 @@ func (store *Store) migrateAuthenticationSchema(ctx context.Context) error {
 		return err
 	}
 	if !hasAvatarETag {
-		if _, err := store.database.ExecContext(ctx, "ALTER TABLE sable_user_profiles ADD COLUMN avatar_etag TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := store.exec(ctx, "ALTER TABLE sable_user_profiles ADD COLUMN avatar_etag TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add user profile avatar tag: %w", err)
 		}
 	}
@@ -224,7 +224,7 @@ func (store *Store) apiTokenExpirationNullable(ctx context.Context) (bool, error
 
 func (store *Store) makeAPITokenExpirationNullable(ctx context.Context) error {
 	if store.driver == "postgres" {
-		_, err := store.database.ExecContext(ctx, "ALTER TABLE sable_api_tokens ALTER COLUMN expires_at DROP NOT NULL")
+		_, err := store.exec(ctx, "ALTER TABLE sable_api_tokens ALTER COLUMN expires_at DROP NOT NULL")
 		return err
 	}
 	return store.withTx(ctx, "API token expiration migration", func(transaction *sql.Tx) error {
@@ -458,7 +458,7 @@ func (store *Store) CreateSession(
 	csrfToken string,
 	createdAt, expiresAt time.Time,
 ) error {
-	_, err := store.database.ExecContext(
+	_, err := store.exec(
 		ctx,
 		"INSERT INTO sable_sessions (token_hash, user_id, csrf_token, created_at, expires_at) VALUES ("+
 			store.placeholders(5)+")",
@@ -500,7 +500,7 @@ WHERE sessions.token_hash = `+store.placeholder(1)+` AND sessions.expires_at > `
 }
 
 func (store *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	if _, err := store.database.ExecContext(
+	if _, err := store.exec(
 		ctx, "DELETE FROM sable_sessions WHERE token_hash = "+store.placeholder(1), tokenHash,
 	); err != nil {
 		return fmt.Errorf("delete session: %w", err)
@@ -553,18 +553,22 @@ WHERE membership.user_id = `+store.placeholder(2)+` AND roles.name = `+store.pla
 	})
 }
 
+// apiTokenUsageInterval is how stale a token's last-used time may get before
+// a request refreshes it.
+const apiTokenUsageInterval = time.Minute
+
 func (store *Store) APITokenByHash(ctx context.Context, tokenHash string, now time.Time) (auth.StoredAPIToken, error) {
 	var token auth.StoredAPIToken
-	var expiration sql.NullTime
+	var expiration, lastUsed sql.NullTime
 	err := store.database.QueryRowContext(ctx, `
-SELECT tokens.id, users.id, users.username, tokens.expires_at
+SELECT tokens.id, users.id, users.username, tokens.expires_at, tokens.last_used_at
 FROM sable_api_tokens AS tokens
 JOIN sable_users AS users ON users.id = tokens.user_id
 LEFT JOIN sable_user_profiles AS profiles ON profiles.user_id = users.id
 WHERE tokens.token_hash = `+store.placeholder(1)+` AND (tokens.expires_at IS NULL OR tokens.expires_at > `+store.placeholder(2)+`)
   AND COALESCE(profiles.disabled, FALSE) = FALSE`,
 		tokenHash, now.UTC(),
-	).Scan(&token.ID, &token.User.ID, &token.User.Username, &expiration)
+	).Scan(&token.ID, &token.User.ID, &token.User.Username, &expiration, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.StoredAPIToken{}, auth.ErrNotFound
 	}
@@ -599,11 +603,15 @@ WHERE assignments.token_id = `+store.placeholder(2)+` ORDER BY roles.name`, toke
 	if len(token.Groups) == 0 {
 		return auth.StoredAPIToken{}, auth.ErrForbidden
 	}
-	_, _ = store.database.ExecContext(
-		ctx,
-		"UPDATE sable_api_tokens SET last_used_at = "+store.placeholder(1)+" WHERE token_hash = "+store.placeholder(2),
-		now.UTC(), tokenHash,
-	)
+	// Every API and MCP request lands here. Stamping each one made a database
+	// write per request, so the stamp is refreshed at most once a minute.
+	if !lastUsed.Valid || now.Sub(lastUsed.Time) >= apiTokenUsageInterval {
+		_, _ = store.exec(
+			ctx,
+			"UPDATE sable_api_tokens SET last_used_at = "+store.placeholder(1)+" WHERE token_hash = "+store.placeholder(2),
+			now.UTC(), tokenHash,
+		)
+	}
 	return token, nil
 }
 
@@ -654,7 +662,7 @@ func scanGrants(rows *sql.Rows, subject string) ([]auth.Grant, error) {
 
 func (store *Store) PruneExpiredAuthentication(ctx context.Context, now time.Time) error {
 	for _, table := range []string{"sable_sessions", "sable_api_tokens"} {
-		if _, err := store.database.ExecContext(
+		if _, err := store.exec(
 			ctx, "DELETE FROM "+table+" WHERE expires_at <= "+store.placeholder(1), now.UTC(),
 		); err != nil {
 			return fmt.Errorf("prune expired authentication from %s: %w", table, err)
@@ -664,7 +672,7 @@ func (store *Store) PruneExpiredAuthentication(ctx context.Context, now time.Tim
 }
 
 func (store *Store) RecordAuditEvent(ctx context.Context, event auth.AuditEvent) error {
-	_, err := store.database.ExecContext(ctx, `
+	_, err := store.exec(ctx, `
 INSERT INTO sable_audit_log (occurred_at, user_id, action, client_ip, user_agent, details)
 VALUES (`+store.placeholders(6)+`)`,
 		event.OccurredAt.UTC(), event.UserID, event.Action, event.ClientIP, event.UserAgent, event.Details,
@@ -676,7 +684,7 @@ VALUES (`+store.placeholders(6)+`)`,
 }
 
 func (store *Store) PutEncryptedSecret(ctx context.Context, name, ciphertext string, updatedAt time.Time) error {
-	_, err := store.database.ExecContext(ctx, `
+	_, err := store.exec(ctx, `
 INSERT INTO sable_secrets (name, ciphertext, updated_at)
 VALUES (`+store.placeholders(3)+`)
 ON CONFLICT(name) DO UPDATE SET ciphertext = excluded.ciphertext, updated_at = excluded.updated_at`,
@@ -691,7 +699,7 @@ ON CONFLICT(name) DO UPDATE SET ciphertext = excluded.ciphertext, updated_at = e
 // DeleteEncryptedSecret retires a stored secret. Removing the row rather than
 // blanking it means a deleted TSIG key leaves nothing behind in a backup.
 func (store *Store) DeleteEncryptedSecret(ctx context.Context, name string) error {
-	_, err := store.database.ExecContext(
+	_, err := store.exec(
 		ctx, "DELETE FROM sable_secrets WHERE name = "+store.placeholder(1), name,
 	)
 	if err != nil {
