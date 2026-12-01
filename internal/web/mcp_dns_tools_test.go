@@ -219,14 +219,30 @@ func TestMCPLookupRefusesCrossZoneCNAMEAndANAME(t *testing.T) {
 	for index := range configuration.zoneSnapshot.Zones {
 		if configuration.zoneSnapshot.Zones[index].Name == "example.test" {
 			configuration.zoneSnapshot.Zones[index].Records = append(configuration.zoneSnapshot.Zones[index].Records,
-				zonemodel.Record{Name: "apexalias", Type: "ANAME", TTL: 60, Value: "secret.other.test."})
+				zonemodel.Record{Name: "apexalias", Type: "ANAME", TTL: 60, Value: "secret.other.test."},
+				zonemodel.Record{Name: "example.test.", Type: "ANAME", TTL: 60, Value: "secret.other.test."},
+				zonemodel.Record{Name: "full.example.test.", Type: "ANAME", TTL: 60, Value: "secret.other.test."},
+				zonemodel.Record{Name: "fullnodot.example.test", Type: "ANAME", TTL: 60, Value: "secret.other.test."},
+				zonemodel.Record{Name: "*.wild.example.test.", Type: "ANAME", TTL: 60, Value: "secret.other.test."},
+				zonemodel.Record{Name: "chain.example.test.", Type: "ANAME", TTL: 60, Value: "hop.example.test."},
+				zonemodel.Record{Name: "hop.example.test.", Type: "CNAME", TTL: 60, Value: "secret.other.test."},
+			)
 		}
 	}
-	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "apexalias.example.test"}); !strings.Contains(failure, "cannot read") {
-		t.Fatalf("cross-zone ANAME lookup = %q, want refused", failure)
-	}
-	if _, failure := callMCPToolForTest(t, server, "sable_pat_admin", "lookup", map[string]any{"name": "apexalias.example.test"}); failure != "" {
-		t.Fatalf("admin cross-zone ANAME lookup = %q", failure)
+	for _, name := range []string{
+		"apexalias.example.test",
+		"example.test",
+		"full.example.test",
+		"fullnodot.example.test",
+		"sub.wild.example.test",
+		"chain.example.test",
+	} {
+		if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": name}); !strings.Contains(failure, "cannot read") {
+			t.Fatalf("cross-zone ANAME lookup of %s = %q, want refused", name, failure)
+		}
+		if _, failure := callMCPToolForTest(t, server, "sable_pat_admin", "lookup", map[string]any{"name": name}); failure != "" {
+			t.Fatalf("admin cross-zone ANAME lookup of %s = %q", name, failure)
+		}
 	}
 }
 

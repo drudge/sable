@@ -12,6 +12,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/drudge/sable/internal/auth"
+	"github.com/drudge/sable/internal/dnsname"
 	"github.com/drudge/sable/internal/dnsserver"
 	"github.com/drudge/sable/internal/querylog"
 	zonemodel "github.com/drudge/sable/internal/zone"
@@ -337,8 +338,10 @@ func (server *Server) answeringZone(domain string) (zonemodel.Zone, bool) {
 	return best, found
 }
 
-// authorizeLookupName verifies that question (and any local ANAME target it
-// expands into) stays inside zones the request's token may read.
+const maxLookupAliasHops = 16
+
+// authorizeLookupName verifies that question (and any local ANAME, CNAME, or
+// DNAME chain it expands into) stays inside zones the request's token may read.
 func (server *Server) authorizeLookupName(request *http.Request, question string, qtype uint16) error {
 	zone, found := server.answeringZone(question)
 	if !found {
@@ -347,13 +350,25 @@ func (server *Server) authorizeLookupName(request *http.Request, question string
 	if !server.authorizeZoneRequest(request, auth.PermissionZonesRead, zone) {
 		return fmt.Errorf("%s is in a zone this token cannot read", question)
 	}
-	if qtype != dns.TypeA && qtype != dns.TypeAAAA && qtype != dns.TypeANY {
-		return nil
-	}
-	for _, target := range zoneAliasTargets(zone, question) {
-		if targetZone, ok := server.answeringZone(target); ok &&
-			!server.authorizeZoneRequest(request, auth.PermissionZonesRead, targetZone) {
-			return fmt.Errorf("%s resolves through a zone this token cannot read", question)
+	includeANAME := qtype == dns.TypeA || qtype == dns.TypeAAAA || qtype == dns.TypeANY
+	now := time.Now()
+	visited := map[string]struct{}{question: {}}
+	queue := []string{question}
+	for hops := 0; len(queue) > 0 && hops < maxLookupAliasHops; hops++ {
+		current := queue[0]
+		queue = queue[1:]
+		currentZone, ok := server.answeringZone(current)
+		if !ok {
+			continue
+		}
+		for _, target := range zoneAliasTargets(currentZone, current, includeANAME, now) {
+			if err := server.authorizeLookupTarget(request, question, target); err != nil {
+				return err
+			}
+			if _, seen := visited[target]; !seen {
+				visited[target] = struct{}{}
+				queue = append(queue, target)
+			}
 		}
 	}
 	return nil
@@ -364,9 +379,8 @@ func (server *Server) authorizeLookupName(request *http.Request, question string
 func (server *Server) authorizeLookupAnswers(request *http.Request, question string, answers []dns.RR) error {
 	for _, record := range answers {
 		owner := strings.ToLower(strings.TrimSuffix(record.Header().Name, "."))
-		if zone, found := server.answeringZone(owner); found &&
-			!server.authorizeZoneRequest(request, auth.PermissionZonesRead, zone) {
-			return fmt.Errorf("%s resolves through a zone this token cannot read", question)
+		if err := server.authorizeLookupTarget(request, question, owner); err != nil {
+			return err
 		}
 		var target string
 		switch typed := record.(type) {
@@ -376,43 +390,91 @@ func (server *Server) authorizeLookupAnswers(request *http.Request, question str
 			target = strings.ToLower(strings.TrimSuffix(typed.Target, "."))
 		}
 		if target != "" {
-			if zone, found := server.answeringZone(target); found &&
-				!server.authorizeZoneRequest(request, auth.PermissionZonesRead, zone) {
-				return fmt.Errorf("%s resolves through a zone this token cannot read", question)
+			if err := server.authorizeLookupTarget(request, question, target); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
 
-// zoneAliasTargets returns the target names of enabled ANAME records in zone
-// that answer domain (exact match or wildcard).
-func zoneAliasTargets(zone zonemodel.Zone, domain string) []string {
-	relative := "@"
-	if domain != zone.Name {
-		relative = strings.TrimSuffix(domain, "."+zone.Name)
+func (server *Server) authorizeLookupTarget(request *http.Request, question, target string) error {
+	if zone, found := server.answeringZone(target); found &&
+		!server.authorizeZoneRequest(request, auth.PermissionZonesRead, zone) {
+		return fmt.Errorf("%s resolves through a zone this token cannot read", question)
 	}
+	return nil
+}
+
+// zoneAliasTargets returns the normalized target names of active alias records
+// (ANAME, CNAME, DNAME) in zone that apply to domain.
+func zoneAliasTargets(zone zonemodel.Zone, domain string, includeANAME bool, now time.Time) []string {
 	var targets []string
 	for _, record := range zone.Records {
-		if record.Disabled || !strings.EqualFold(record.Type, "ANAME") {
+		if record.Disabled || (!record.ExpiresAt.IsZero() && !record.ExpiresAt.After(now)) {
 			continue
 		}
-		owner := strings.ToLower(strings.TrimSpace(record.Name))
-		if owner != relative && !strings.HasPrefix(owner, "*.") && owner != "*" {
-			continue
-		}
-		if owner != relative {
-			suffix := strings.TrimPrefix(owner, "*")
-			if suffix != "" && !strings.HasSuffix(relative, suffix) {
+		recordType := strings.ToUpper(strings.TrimSpace(record.Type))
+		switch recordType {
+		case "ANAME":
+			if !includeANAME {
 				continue
 			}
+		case "CNAME", "DNAME":
+		default:
+			continue
 		}
-		target := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(record.Value), "."))
-		if target != "" {
-			targets = append(targets, target)
+		owner, ok := lookupRecordOwner(zone.Name, record.Name)
+		if !ok {
+			continue
 		}
+		target, err := dnsname.Normalize(zonemodel.QualifyRecordValue(zone.Name, recordType, record.Value))
+		if err != nil || target == "" {
+			continue
+		}
+		if recordType == "DNAME" {
+			suffix := "." + owner
+			if !strings.HasSuffix(domain, suffix) {
+				continue
+			}
+			targets = append(targets, strings.TrimSuffix(domain, suffix)+"."+target)
+			continue
+		}
+		if !ownerMatchesDomain(owner, domain) {
+			continue
+		}
+		targets = append(targets, target)
 	}
 	return targets
+}
+
+// lookupRecordOwner resolves a zone record's owner to a lowercase FQDN without
+// a trailing dot, matching authoritativeOwner in internal/dnsserver.
+func lookupRecordOwner(zoneName, recordName string) (string, bool) {
+	recordName = strings.TrimSpace(strings.ToLower(recordName))
+	if recordName == "" || recordName == "@" {
+		return zoneName, true
+	}
+	absolute := strings.HasSuffix(recordName, ".")
+	normalized, err := dnsname.NormalizeOwner(strings.TrimSuffix(recordName, "."))
+	if err != nil {
+		return "", false
+	}
+	if absolute || normalized == zoneName || strings.HasSuffix(normalized, "."+zoneName) {
+		return normalized, true
+	}
+	return normalized + "." + zoneName, true
+}
+
+func ownerMatchesDomain(owner, domain string) bool {
+	if owner == domain {
+		return true
+	}
+	if !strings.HasPrefix(owner, "*.") {
+		return false
+	}
+	suffix := owner[1:]
+	return strings.HasSuffix(domain, suffix) && len(domain) > len(suffix)
 }
 
 func (server *Server) mcpAllowDomain(request *http.Request, arguments json.RawMessage) (any, error) {
