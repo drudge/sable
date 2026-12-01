@@ -427,6 +427,28 @@ func (service *Service) localManifestAddresses() []string {
 	return service.manifest.Nodes[index].Addresses
 }
 
+// nextHeartbeatTime returns a timestamp for an outgoing heartbeat that never
+// repeats the exact wall-clock instant of a recent one on a coarse clock, so
+// back-to-back heartbeats do not collide in replayGuard while still honoring
+// backward clock steps.
+func (service *Service) nextHeartbeatTime() time.Time {
+	return service.nextHeartbeatTimeAt(service.clock())
+}
+
+func (service *Service) nextHeartbeatTimeAt(now time.Time) time.Time {
+	now = now.UTC()
+	for {
+		previous := service.lastHeartbeatSentNano.Load()
+		candidate := now
+		if previous != 0 && candidate.UnixNano() <= previous && previous-candidate.UnixNano() < int64(time.Second) {
+			candidate = time.Unix(0, previous+1).UTC()
+		}
+		if service.lastHeartbeatSentNano.CompareAndSwap(previous, candidate.UnixNano()) {
+			return candidate
+		}
+	}
+}
+
 // primaryHeartbeatLocked builds this replica's heartbeat for the primary,
 // carrying any alerts and lookups still waiting to reach it.
 func (service *Service) primaryHeartbeatLocked(updateStatus *NodeUpdateStatus, primary member, found bool) (Heartbeat, uint64, uint64) {
@@ -437,7 +459,7 @@ func (service *Service) primaryHeartbeatLocked(updateStatus *NodeUpdateStatus, p
 		Addresses:         effectiveDNSAddresses(service.localManifestAddresses(), service.dnsListeners),
 		AppliedGeneration: service.manifest.Generation,
 		StateDigest:       service.manifest.StateDigest,
-		UpSince:           service.startedAt, SentAt: service.clock(),
+		UpSince:           service.startedAt, SentAt: service.nextHeartbeatTime(),
 	}
 	if service.snapshotUnreadable {
 		// Claiming the digest would tell the primary this node has the
