@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"github.com/drudge/sable/internal/auth"
 	"github.com/drudge/sable/internal/zone"
 )
 
@@ -25,8 +28,14 @@ func (replicator *clusterStateReplicator) PrepareRecovery(ctx context.Context) e
 			if !zone.OwnsSerial(current) {
 				continue
 			}
-			if current.DNSSEC && hasManagedDNSSECRecords(current.Records) && !replicator.hasDNSSECKeyState(ctx, current) {
-				continue
+			if current.DNSSEC && hasManagedDNSSECRecords(current.Records) {
+				hasKeys, err := replicator.hasDNSSECKeyState(ctx, current)
+				if err != nil {
+					return err
+				}
+				if !hasKeys {
+					continue
+				}
 			}
 			zone.AdvanceSerialBy(&(*candidate)[index], recoverySerialGap)
 		}
@@ -34,10 +43,16 @@ func (replicator *clusterStateReplicator) PrepareRecovery(ctx context.Context) e
 	})
 }
 
-func (replicator *clusterStateReplicator) hasDNSSECKeyState(ctx context.Context, current zone.Zone) bool {
+func (replicator *clusterStateReplicator) hasDNSSECKeyState(ctx context.Context, current zone.Zone) (bool, error) {
 	if replicator.dnssecKeys == nil {
-		return false
+		return false, nil
 	}
 	_, err := replicator.dnssecKeys.Get(ctx, dnssecStateSecretName(current.Name, current.DNSSECAlgorithm))
-	return err == nil
+	if errors.Is(err, auth.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read DNSSEC key state for zone %q: %w", current.Name, err)
+	}
+	return true, nil
 }

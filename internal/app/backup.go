@@ -636,7 +636,6 @@ func restoreCertificates(archive backup.Archive, configuration config.Config, ba
 				return written, err
 			}
 			destination = relative
-			acmeWritten[destination] = struct{}{}
 		default:
 			continue
 		}

@@ -338,3 +338,26 @@ func TestRecoveryPromotionWithoutReplicatedKeysKeepsValidSignatures(t *testing.T
 	}
 	verifySignedTestZone(t, after)
 }
+
+type failingDNSSECVault struct{ err error }
+
+func (vault failingDNSSECVault) Get(context.Context, string) ([]byte, error) {
+	return nil, vault.err
+}
+
+func (vault failingDNSSECVault) Put(context.Context, string, []byte) error {
+	return vault.err
+}
+
+func TestRecoveryPromotionPropagatesVaultError(t *testing.T) {
+	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
+	primary := newDNSSECClusterNode(t, true, &now, dnssecTestZone("ed25519"))
+	replica := newDNSSECClusterNode(t, false, &now)
+	primary.syncTo(t, replica)
+
+	vaultErr := errors.New("vault unavailable")
+	replica.replicator.dnssecKeys = failingDNSSECVault{err: vaultErr}
+	if err := replica.replicator.PrepareRecovery(context.Background()); !errors.Is(err, vaultErr) {
+		t.Fatalf("PrepareRecovery() error = %v, want %v", err, vaultErr)
+	}
+}
