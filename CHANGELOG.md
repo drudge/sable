@@ -8,6 +8,113 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.10.0-beta.1] - 2026-11-30
+
+Sable 1.10.0-beta.1 hardens clusters, DNSSEC and sign-in. Read
+**Upgrading** before you roll it out to a cluster, because a node on this
+release can't simply go back to 1.9.1.
+
+### Upgrading from 1.9.1
+
+- **Rolling a node back means rejoining it.** This release seals each node's
+  cluster files with its own key. A node downgraded to 1.9.1 or earlier
+  can't read them and has to join the cluster again.
+- **Back up `security.secret_key_file` with the data directory.** Restoring
+  a node now needs that file too, or the node can't open its cluster files
+  and has to rejoin.
+- **Upgrade every member before you remove one.** Removing a member now
+  replaces the cluster's shared key. A member still on a release from
+  before node keys can't prove who it is after that and has to rejoin.
+- **Only the primary signs DNSSEC zones now.** Replicas serve the primary's
+  signatures and alert 36 hours before those signatures expire if fresh ones
+  stop arriving. Start key rollovers and DS confirmations on the primary.
+- **The DNS client needs `zones.read`.** Every built-in role has it. A
+  custom role without it loses the page.
+- **Restarting after a restore needs `backup.restore`.** `backup.create` was
+  enough before.
+
+### One set of DNSSEC keys per cluster
+
+- **Every node publishes the primary's keys.** Each node used to make its
+  own, so replicas served keys the parent's DS didn't name and validating
+  resolvers rejected their answers. Key state now replicates, and a promoted
+  replica keeps signing with the same keys.
+- **Replicas warn when the primary's signatures go stale.** The alert comes
+  36 hours before they expire and again once they have, even while the
+  primary is down.
+- **Only the primary transfers secondary zones.** Replicas serve the copy it
+  sends them.
+
+### Cluster nodes prove who they are
+
+- **Each node signs with its own key.** Once a member's key is on file,
+  nothing else can speak for it.
+- **A removed node can't act for anyone.** It can no longer sign as another
+  member or claim to lead.
+- **Cluster files on disk are sealed.** They hold every replicated secret
+  and used to be stored in the clear.
+- **Devices replicate.** Replicas kept their own device list, so per-device
+  rule sets didn't follow the primary.
+- **The passkey switch works again.** Turning passkeys on or off was always
+  refused with a restart message.
+
+### DNSSEC answers you can trust
+
+- **Validation refuses forged denials.** Records replayed from another zone,
+  a parent's delegation or an opt-out chain could make a signed name look
+  missing or unsigned. (RFC 5155)
+- **Validation work is capped** against KeyTrap (CVE-2023-50387) and costly
+  NSEC3 chains.
+- **Signed zones answer wildcards and aliases correctly.** Wildcards stop at
+  names that exist, a CNAME chain ending in no data carries its proof, and
+  answers echo the query's EDNS. (RFC 4592)
+- **Signed secondaries keep valid signatures.** Zone transfers no longer
+  reflow record text.
+
+### Sign-in and access
+
+- **Disabled accounts can't sign in**, confirm a password or pick up an SSO
+  link.
+- **SSO links stay with their provider.** A link only accepts the issuer it
+  was made under. The wizard asks before moving links to a new issuer, with
+  the box clear. See the [SSO guide](https://github.com/drudge/sable/blob/main/docs/guides/sso.md#move-to-a-new-issuer).
+- **Lockouts can't be flooded away.** Made-up usernames no longer lock out
+  everyone or free someone who is locked out.
+- **Zone-scoped MCP tokens only look up names in zones they can read.**
+- **The abuse.ch key only goes to abuse.ch.** Other block list URLs can't
+  use its placeholder.
+- **Outbound requests stay where they belong.** Sable never calls
+  link-local or cloud metadata addresses, drops credentials on redirects to
+  another host, and refuses HTTPS to HTTP redirects.
+
+### Backup and restore
+
+- **Your backup passphrase never touches the disk.**
+- **A restore that crashes the node is dropped after two tries** instead of
+  restarting forever.
+- **Restoring cluster state or certificates replaces those folders
+  exactly.** Old node keys and certificates used to survive it.
+
+### Fixes
+
+- DoQ answers were cut to 512 bytes when the query had no EDNS.
+- One alert a destination always refused held back every alert behind it.
+- Nodes sharing a PostgreSQL database overwrote each other's lifetime query
+  totals. They now add up.
+- On SQLite, log pruning and API token use could hold up DHCP lease saves.
+- Hourly and daily query totals could slip back after a prune.
+- Turning SSO off and on dropped saved provider settings.
+- A DHCP release counts only from the address it releases (RFC 2131), and
+  offers into a full pool are much faster.
+- Visiting a company's website no longer makes a laptop look like that
+  company's hardware.
+- On iPhone, the Runtime Log title stays on one line. On a folded Duo, the
+  status rail no longer covers search and close buttons.
+
+### Under the hood
+
+- Updated quic-go (0.66.0) and the SQLite driver (1.63.0).
+
 ## [1.9.1] - 2026-11-24
 
 Sable 1.9.1 fixes recursive lookups that could use up all of a node's
