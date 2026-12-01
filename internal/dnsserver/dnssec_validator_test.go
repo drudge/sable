@@ -728,7 +728,7 @@ func TestDNSSECResponseProofFollowsCNAMEForNODATA(t *testing.T) {
 	signers := map[validationRRSetKey]string{
 		{owner: "target.secure.demo.", recordType: dns.TypeNSEC, class: dns.ClassINET}: "secure.demo.",
 	}
-	if err := validateResponseProof(response, response.Question[0], signers); err != nil {
+	if err := validateResponseProof(response, response.Question[0], signers, nil); err != nil {
 		t.Fatalf("validateResponseProof() = %v", err)
 	}
 }

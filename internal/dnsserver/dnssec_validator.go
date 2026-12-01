@@ -244,6 +244,7 @@ func (validator *dnssecValidator) validate(
 		return validationBogus, err
 	}
 	signers := make(map[validationRRSetKey]string, len(rrsets))
+	verified := make(map[validationRRSetKey]*dns.RRSIG, len(rrsets))
 	chainInsecure, asideInsecure := false, false
 	for key, rrset := range rrsets {
 		// A CNAME synthesized from an authenticated DNAME is deliberately
@@ -251,13 +252,14 @@ func (validator *dnssecValidator) validate(
 		if key.recordType == dns.TypeCNAME && len(signatures[key]) == 0 && synthesizedFromDNAME(rrset, response.Answer) {
 			continue
 		}
-		state, signer, err := validator.validateRRSet(ctx, rrset, signatures[key], query)
+		state, signature, err := validator.validateRRSet(ctx, rrset, signatures[key], query)
 		if err != nil {
 			return validationBogus, err
 		}
 		switch {
 		case state == validationSecure:
-			signers[key] = signer
+			signers[key] = normalizeFQDN(signature.SignerName)
+			verified[key] = signature
 		case state == validationInsecure && slices.Contains(chain, key.owner):
 			chainInsecure = true
 		case state == validationInsecure:
@@ -267,9 +269,12 @@ func (validator *dnssecValidator) validate(
 	// A name on the answer's alias chain that sits in an unsigned zone makes
 	// the whole answer insecure. The signed part still has to be what its zone
 	// really holds: a wildcard CNAME replayed over a name that exists, pointing
-	// into an unsigned zone, would otherwise pass as merely insecure.
-	if err := validateWildcardExpansions(response, signers); errors.Is(err, errOptOutDenial) {
-		return validationInsecure, nil
+	// into an unsigned zone, would otherwise pass as merely insecure. An opt-out
+	// proof lowers the answer to insecure, but cannot skip checking the rest of
+	// the response's proofs.
+	optOut := false
+	if err := validateWildcardExpansions(response, signers, verified); errors.Is(err, errOptOutDenial) {
+		optOut = true
 	} else if err != nil {
 		return validationBogus, err
 	}
@@ -289,11 +294,14 @@ func (validator *dnssecValidator) validate(
 			return validationInsecure, nil
 		}
 	}
-	if err := validateResponseProof(response, question, signers); err != nil {
+	if err := validateResponseProof(response, question, signers, verified); err != nil {
 		if errors.Is(err, errOptOutDenial) {
 			return validationInsecure, nil
 		}
 		return validationBogus, err
+	}
+	if optOut {
+		return validationInsecure, nil
 	}
 	return validationSecure, nil
 }
@@ -332,16 +340,16 @@ func (validator *dnssecValidator) validateRRSet(
 	rrset []dns.RR,
 	signatures []*dns.RRSIG,
 	query dnssecQuery,
-) (validationState, string, error) {
+) (validationState, *dns.RRSIG, error) {
 	if len(signatures) == 0 {
 		state, err := validator.unsignedNameState(ctx, rrset[0].Header().Name, query, rrset[0].Header().Rrtype == dns.TypeCNAME)
 		if err != nil {
-			return validationBogus, "", err
+			return validationBogus, nil, err
 		}
 		if state == validationSecure {
-			return validationBogus, "", fmt.Errorf("missing RRSIG for %s %s", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype])
+			return validationBogus, nil, fmt.Errorf("missing RRSIG for %s %s", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype])
 		}
-		return state, "", nil
+		return state, nil, nil
 	}
 	owner := rrset[0].Header().Name
 	var failures []error
@@ -364,7 +372,7 @@ signatures:
 			continue
 		}
 		if zone.state == validationInsecure {
-			return validationInsecure, "", nil
+			return validationInsecure, nil, nil
 		}
 		if !signature.ValidityPeriod(validator.now()) {
 			failures = append(failures, fmt.Errorf("RRSIG for %s is outside its validity period", rrset[0].Header().Name))
@@ -379,7 +387,7 @@ signatures:
 				break signatures
 			}
 			if err := signature.Verify(key, rrset); err == nil {
-				return validationSecure, normalizeFQDN(signature.SignerName), nil
+				return validationSecure, signature, nil
 			} else {
 				failures = append(failures, err)
 			}
@@ -388,7 +396,7 @@ signatures:
 	if len(failures) == 0 {
 		failures = append(failures, errors.New("no DNSKEY matches an RRSIG key tag and algorithm"))
 	}
-	return validationBogus, "", fmt.Errorf("validate %s %s: %w", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype], errors.Join(failures...))
+	return validationBogus, nil, fmt.Errorf("validate %s %s: %w", rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype], errors.Join(failures...))
 }
 
 func (validator *dnssecValidator) zoneKeys(ctx context.Context, zoneName string, query dnssecQuery) (validatedZone, error) {
@@ -1023,8 +1031,14 @@ func denialRecordSigner(record dns.RR, signers map[validationRRSetKey]string) (s
 var errOptOutDenial = errors.New("NSEC3 opt-out covers the next closer name")
 
 // validateResponseProof checks the NSEC or NSEC3 proof a secure answer owes.
-// signers names the zone whose key verified each RRset.
-func validateResponseProof(response *dns.Msg, question dns.Question, signers map[validationRRSetKey]string) error {
+// signers names the zone whose key verified each RRset, and verified holds the
+// exact RRSIG that verified it when called from validate.
+func validateResponseProof(
+	response *dns.Msg,
+	question dns.Question,
+	signers map[validationRRSetKey]string,
+	verified map[validationRRSetKey]*dns.RRSIG,
+) error {
 	terminalName, err := terminalQuestionName(response.Answer, question)
 	if err != nil {
 		return err
@@ -1048,7 +1062,7 @@ func validateResponseProof(response *dns.Msg, question dns.Question, signers map
 		}
 		return nil
 	}
-	return validateWildcardExpansions(response, signers)
+	return validateWildcardExpansions(response, signers, verified)
 }
 
 // validateWildcardExpansions checks that every answer RRset a wildcard
@@ -1056,26 +1070,47 @@ func validateResponseProof(response *dns.Msg, question dns.Question, signers map
 // come from the zone that signed the wildcard: RFC 4035 section 5.3.4 and RFC
 // 5155 section 8.8 prove the next closer name absent in that zone, and any
 // other zone's chain says nothing about it.
-func validateWildcardExpansions(response *dns.Msg, signers map[validationRRSetKey]string) error {
+func validateWildcardExpansions(
+	response *dns.Msg,
+	signers map[validationRRSetKey]string,
+	verified map[validationRRSetKey]*dns.RRSIG,
+) error {
+	optOut := false
 	for _, record := range response.Answer {
 		signature, ok := record.(*dns.RRSIG)
 		if !ok || int(signature.Labels) >= dns.CountLabel(signature.Hdr.Name) {
 			continue
 		}
 		owner := normalizeFQDN(signature.Hdr.Name)
-		if _, verified := signers[validationRRSetKey{owner: owner, recordType: signature.TypeCovered, class: signature.Hdr.Class}]; !verified {
+		key := validationRRSetKey{owner: owner, recordType: signature.TypeCovered, class: signature.Hdr.Class}
+		signer, isSigned := signers[key]
+		if !isSigned {
 			// An RRSIG on an RRset no chain verified, such as one an
 			// unsigned zone carries anyway, says nothing about wildcards.
 			continue
 		}
+		// Only the RRSIG that actually verified the RRset speaks for its
+		// wildcard label count and signer; an extra unverified RRSIG from an
+		// ancestor opt-out zone must not downgrade a bogus wildcard replay.
+		if verified != nil {
+			if verified[key] != signature {
+				continue
+			}
+		} else if signer != normalizeFQDN(signature.SignerName) {
+			continue
+		}
 		closest := suffixDNSLabels(owner, int(signature.Labels))
-		proofs := zoneDenialProofs(response.Ns, signers, normalizeFQDN(signature.SignerName))
+		proofs := zoneDenialProofs(response.Ns, signers, signer)
 		if !provesWildcardExpansion(proofs, owner, closest, false) {
 			if provesWildcardExpansion(proofs, owner, closest, true) {
-				return errOptOutDenial
+				optOut = true
+				continue
 			}
 			return fmt.Errorf("NSEC/NSEC3 records do not prove wildcard expansion for %s", signature.Hdr.Name)
 		}
+	}
+	if optOut {
+		return errOptOutDenial
 	}
 	return nil
 }

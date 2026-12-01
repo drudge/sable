@@ -160,9 +160,15 @@ func (zone *authoritativeZone) wildcardAnswerProof(name string, now time.Time) [
 }
 
 func (zone *authoritativeZone) wildcardNSEC3NoDataProof(name, wildcardOwner string, now time.Time) []dns.RR {
-	proofs := make([]dns.RR, 0, 4)
+	closest := zone.closestEncloser(name)
+	nextCloser := nextCloserName(name, closest)
+	proofs := make([]dns.RR, 0, 6)
 	seen := make(map[string]struct{})
-	for _, record := range []dns.RR{zone.nsec3Covering(name, now), zone.nsec3At(wildcardOwner, now)} {
+	for _, record := range []dns.RR{
+		zone.nsec3At(closest, now),
+		zone.nsec3Covering(nextCloser, now),
+		zone.nsec3At(wildcardOwner, now),
+	} {
 		if record == nil {
 			continue
 		}

@@ -848,3 +848,54 @@ func TestSignedAliasChainThroughAWildcardSignsTheHop(t *testing.T) {
 	}
 	verifyResponseSignatures(t, key, response.Answer)
 }
+
+// RFC 5155 section 7.2.5: an NSEC3 wildcard NODATA proof needs the closest
+// encloser, a record covering the next closer name (not the full multi-label
+// query name), and the wildcard itself.
+func TestNSEC3WildcardNoDataProofIncludesClosestEncloser(t *testing.T) {
+	t.Parallel()
+	configuration := dnssecTestConfiguration{Config: config.Defaults()}
+	zone := dnssecTestZone("ed25519")
+	zone.DNSSECDenial = "nsec3"
+	configuration.Zones = []zonemodel.Zone{zone}
+	signer := newDNSSECSigner(memoryDNSSECVault{})
+	signer.now = func() time.Time { return time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC) }
+	if err := signer.Prepare(context.Background(), &configuration.Zones); err != nil {
+		t.Fatal(err)
+	}
+	key := verifySignedTestZone(t, configuration.Zones[0])
+	runtime, err := compileRuntime(configuration.Config, configuration.Zones, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := dnsserver.NewHandler(runtime)
+
+	request := new(dns.Msg)
+	request.SetQuestion("a.b.wild.example.test.", dns.TypeAAAA)
+	request.SetEdns0(1232, true)
+	response := serveDNSSECRequest(t, handler, request)
+	if response.Rcode != dns.RcodeSuccess || len(response.Answer) != 0 {
+		t.Fatalf("response = %+v; want NODATA", response)
+	}
+	verifyResponseSignatures(t, key, response.Ns)
+	var hasClosest, hasNextCloserCover, hasWildcard bool
+	for _, record := range response.Ns {
+		nsec3, ok := record.(*dns.NSEC3)
+		if !ok {
+			continue
+		}
+		if nsec3.Match("wild.example.test.") {
+			hasClosest = true
+		}
+		if nsec3.Cover("b.wild.example.test.") && !nsec3.Match("b.wild.example.test.") {
+			hasNextCloserCover = true
+		}
+		if nsec3.Match("*.wild.example.test.") {
+			hasWildcard = true
+		}
+	}
+	if !hasClosest || !hasNextCloserCover || !hasWildcard {
+		t.Fatalf("NSEC3 wildcard NODATA proof incomplete: closest=%v nextCloserCover=%v wildcard=%v (Ns=%v)",
+			hasClosest, hasNextCloserCover, hasWildcard, response.Ns)
+	}
+}

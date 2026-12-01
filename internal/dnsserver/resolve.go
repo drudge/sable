@@ -795,7 +795,14 @@ func echoEDNS(request, response *dns.Msg) {
 	if option == nil || response.IsEdns0() != nil {
 		return
 	}
+	hasTSIG := response.IsTsig() != nil
 	response.SetEdns0(advertisedUDPSize, option.Do())
+	if hasTSIG && len(response.Extra) >= 2 {
+		// RFC 2845 section 3.2 requires TSIG to be the last record in the
+		// additional section; miekg/dns checks only Extra[len(Extra)-1].
+		last := len(response.Extra) - 1
+		response.Extra[last-1], response.Extra[last] = response.Extra[last], response.Extra[last-1]
+	}
 }
 
 // unevaluatedResolution is an answer given before policy ran: a malformed
