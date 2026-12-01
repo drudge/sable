@@ -14,6 +14,7 @@ import (
 	blockcompiler "github.com/drudge/sable/internal/blocking"
 	"github.com/drudge/sable/internal/dnsserver"
 	"github.com/drudge/sable/internal/querylog"
+	zonemodel "github.com/drudge/sable/internal/zone"
 )
 
 // mcpTestStats stands in for the DNS handler: tracker.example is blocked by a
@@ -172,9 +173,60 @@ func TestMCPLookupHoldsForwarderZonesToTheirScope(t *testing.T) {
 	t.Parallel()
 	server, configuration := newMCPTestServer(t)
 	forwarder := mcpTestZone("zone-forwarder", "corp.test", "forwarder")
-	configuration.zoneSnapshot.Zones = append(configuration.zoneSnapshot.Zones, forwarder)
-	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "www.corp.test"}); !strings.Contains(failure, "cannot read") {
-		t.Fatalf("scoped lookup in another forwarder zone = %q, want refused", failure)
+	secondaryForwarder := mcpTestZone("zone-secondary-forwarder", "branch.test", "secondary_forwarder")
+	configuration.zoneSnapshot.Zones = append(configuration.zoneSnapshot.Zones, forwarder, secondaryForwarder)
+	for _, name := range []string{"www.corp.test", "www.branch.test"} {
+		if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": name}); !strings.Contains(failure, "cannot read") {
+			t.Fatalf("scoped lookup of %s = %q, want refused", name, failure)
+		}
+	}
+}
+
+type crossZoneCNAMELookupStats struct{ mcpTestStats }
+
+func (crossZoneCNAMELookupStats) Lookup(name string, recordType uint16) (dnsserver.LookupResult, error) {
+	response := new(dns.Msg)
+	response.SetQuestion(name, recordType)
+	response.Response = true
+	response.Answer = []dns.RR{
+		&dns.CNAME{
+			Hdr:    dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60},
+			Target: "secret.other.test.",
+		},
+		&dns.A{
+			Hdr: dns.RR_Header{Name: "secret.other.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.ParseIP("192.0.2.55"),
+		},
+	}
+	return dnsserver.LookupResult{Response: response, Source: querylog.SourceAuthoritative}, nil
+}
+
+// A token scoped to example.test must not read records from other.test by
+// chasing a CNAME or expanding an ANAME from example.test into other.test.
+func TestMCPLookupRefusesCrossZoneCNAMEAndANAME(t *testing.T) {
+	t.Parallel()
+	server, configuration := newMCPTestServer(t)
+	server.stats = crossZoneCNAMELookupStats{}
+
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "alias.example.test"}); !strings.Contains(failure, "cannot read") {
+		t.Fatalf("cross-zone CNAME lookup = %q, want refused", failure)
+	}
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_admin", "lookup", map[string]any{"name": "alias.example.test"}); failure != "" {
+		t.Fatalf("admin cross-zone CNAME lookup = %q", failure)
+	}
+
+	server.stats = mcpTestStats{}
+	for index := range configuration.zoneSnapshot.Zones {
+		if configuration.zoneSnapshot.Zones[index].Name == "example.test" {
+			configuration.zoneSnapshot.Zones[index].Records = append(configuration.zoneSnapshot.Zones[index].Records,
+				zonemodel.Record{Name: "apexalias", Type: "ANAME", TTL: 60, Value: "secret.other.test."})
+		}
+	}
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_reader", "lookup", map[string]any{"name": "apexalias.example.test"}); !strings.Contains(failure, "cannot read") {
+		t.Fatalf("cross-zone ANAME lookup = %q, want refused", failure)
+	}
+	if _, failure := callMCPToolForTest(t, server, "sable_pat_admin", "lookup", map[string]any{"name": "apexalias.example.test"}); failure != "" {
+		t.Fatalf("admin cross-zone ANAME lookup = %q", failure)
 	}
 }
 
