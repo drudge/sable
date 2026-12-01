@@ -767,6 +767,7 @@ type streamResponseWriter interface {
 }
 
 func (handler *Handler) writeResponse(writer dns.ResponseWriter, request, response *dns.Msg) {
+	echoEDNS(request, response)
 	localAddress := writer.LocalAddr()
 	_, stream := writer.(streamResponseWriter)
 	if !stream && localAddress != nil && strings.HasPrefix(localAddress.Network(), "udp") {
@@ -779,6 +780,22 @@ func (handler *Handler) writeResponse(writer dns.ResponseWriter, request, respon
 	if err := writer.WriteMsg(response); err != nil {
 		handler.failures.Add(1)
 	}
+}
+
+// advertisedUDPSize is the EDNS buffer size this server offers in its own
+// OPT record, the DNS Flag Day 2020 value.
+const advertisedUDPSize = 1232
+
+// echoEDNS gives an answer to an EDNS query an OPT record of its own, as RFC
+// 6891 section 7 requires, with the DO bit copied from the query (RFC 3225).
+// Answers built here, such as authoritative ones, carried none, so a
+// validating resolver took this server for one that does not speak EDNS.
+func echoEDNS(request, response *dns.Msg) {
+	option := request.IsEdns0()
+	if option == nil || response.IsEdns0() != nil {
+		return
+	}
+	response.SetEdns0(advertisedUDPSize, option.Do())
 }
 
 // unevaluatedResolution is an answer given before policy ran: a malformed
