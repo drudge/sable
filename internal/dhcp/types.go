@@ -124,6 +124,10 @@ type Meta struct {
 	// address for a client that renews by unicast. Unset when the socket
 	// couldn't say, which counts as a broadcast.
 	To netip.Addr
+	// From is the datagram's source address: the client's own for a
+	// unicast, 0.0.0.0 for a client without one, or the relay's. Unset when
+	// the socket couldn't say.
+	From netip.Addr
 }
 
 // unicast reports the address a request was sent to when it came to this

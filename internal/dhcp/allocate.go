@@ -94,12 +94,7 @@ func (exchange *exchange) available(address netip.Addr) bool {
 	if lease := exchange.engine.leases[address]; lease != nil && lease.State == LeaseDeclined && lease.holds(exchange.now) {
 		return false
 	}
-	for ref, pending := range exchange.engine.offers {
-		if pending.address == address && ref != exchange.ref && exchange.now.Before(pending.expires) {
-			return false
-		}
-	}
-	return true
+	return !exchange.engine.offeredToOther(address, exchange.ref, exchange.now)
 }
 
 func (exchange *exchange) isServerAddress(address netip.Addr) bool {
@@ -114,7 +109,7 @@ func (exchange *exchange) holdOffer(address netip.Addr) bool {
 	for ref, pending := range engine.offers {
 		switch {
 		case !exchange.now.Before(pending.expires):
-			delete(engine.offers, ref)
+			engine.dropOffer(ref)
 		case ref.scope == exchange.scope.id && ref != exchange.ref:
 			count++
 		}
@@ -122,7 +117,7 @@ func (exchange *exchange) holdOffer(address netip.Addr) bool {
 	if count >= maxOffersPerScope {
 		return false
 	}
-	engine.offers[exchange.ref] = offer{address: address, expires: exchange.now.Add(offerHold)}
+	engine.putOffer(exchange.ref, offer{address: address, expires: exchange.now.Add(offerHold)})
 	return true
 }
 

@@ -16,6 +16,8 @@ type exchange struct {
 	request  Packet
 	now      time.Time
 	ref      clientRef
+	// from is the datagram's source address, invalid when unknown.
+	from netip.Addr
 }
 
 // discover answers a DISCOVER with an OFFER (RFC 2131 §4.3.1).
@@ -55,7 +57,7 @@ func (exchange *exchange) answerRequest() Result {
 	switch {
 	case selecting && serverID != exchange.serverID:
 		// The client took another server's offer (RFC 2131 §4.3.2).
-		delete(exchange.engine.offers, exchange.ref)
+		exchange.engine.dropOffer(exchange.ref)
 		return Result{Drop: "client chose another server"}
 	case selecting && hasRequested:
 		return exchange.verify(requested)
@@ -122,7 +124,7 @@ func (exchange *exchange) ack(address netip.Addr) Result {
 	}
 	save := exchange.releaseOthers(address)
 	save = append(save, *exchange.engine.remember(lease))
-	delete(exchange.engine.offers, exchange.ref)
+	exchange.engine.dropOffer(exchange.ref)
 	return Result{Reply: exchange.reply(Ack, address), Destination: exchange.destination(), Save: save}
 }
 
@@ -156,7 +158,7 @@ func (exchange *exchange) releaseOthers(address netip.Addr) []Lease {
 func (exchange *exchange) nak(message string) Result {
 	reply := exchange.reply(Nak, netip.IPv4Unspecified())
 	reply.Options = append(reply.Options, Option{Code: optionMessage, Data: []byte(message)})
-	delete(exchange.engine.offers, exchange.ref)
+	exchange.engine.dropOffer(exchange.ref)
 	if exchange.relayed() {
 		// RFC 2131 §4.3.2: the relay broadcasts a NAK to the client.
 		reply.Flags |= broadcastFlag
@@ -191,8 +193,17 @@ func (exchange *exchange) answerRelease() Result {
 	if serverID, found := exchange.addrOption(optionServerID); found && serverID != exchange.serverID {
 		return Result{Drop: "release for another server"}
 	}
+	// A client unicasts its RELEASE from the address it gives up (RFC 2131
+	// §4.4.6), and nothing relays one. The packet names the client and the
+	// address in fields anyone can fill in, so one from elsewhere, another
+	// subnet or a forged giaddr included, could cut a client off by knowing
+	// its MAC. A dropped release is harmless: the lease just runs out.
+	if exchange.from.IsValid() && exchange.from != exchange.request.CIAddr {
+		return Result{Drop: "release not sent from the address it releases"}
+	}
 	lease := exchange.engine.leases[exchange.request.CIAddr]
-	if lease == nil || !exchange.owns(lease) || lease.State != LeaseActive || lease.NodeID != exchange.engine.node {
+	if lease == nil || !exchange.owns(lease) || lease.State != LeaseActive || lease.NodeID != exchange.engine.node ||
+		lease.ScopeID != exchange.scope.id {
 		return Result{Drop: "release for an address the client doesn't hold"}
 	}
 	lease.State, lease.ExpiresAt = LeaseReleased, exchange.now

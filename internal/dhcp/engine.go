@@ -31,6 +31,12 @@ type Engine struct {
 	leases  map[netip.Addr]*Lease
 	clients map[clientRef]netip.Addr
 	offers  map[clientRef]offer
+	// offered indexes offers by address, so checking whether an address is
+	// promised to another client is one lookup instead of a scan of every
+	// offer, which made a DISCOVER into a full pool cost pool size times
+	// outstanding offers under the engine's lock. Change offers only through
+	// putOffer and dropOffer, which keep the two in step.
+	offered map[netip.Addr]clientRef
 	labeler Labeler
 }
 
@@ -49,6 +55,7 @@ func New(settings config.DHCP, node string) (*Engine, error) {
 	engine := &Engine{
 		node: node, leases: map[netip.Addr]*Lease{},
 		clients: map[clientRef]netip.Addr{}, offers: map[clientRef]offer{},
+		offered: map[netip.Addr]clientRef{},
 	}
 	for _, settingsScope := range settings.Scopes {
 		if !settingsScope.Serves() {
@@ -76,13 +83,46 @@ func (engine *Engine) Rescope(from *Engine) {
 	for ref, pending := range engine.offers {
 		compiled := engine.scope(ref.scope)
 		if compiled == nil {
-			delete(engine.offers, ref)
+			engine.dropOffer(ref)
 			continue
 		}
 		if _, reserved := compiled.reservedBy[pending.address]; reserved {
-			delete(engine.offers, ref)
+			engine.dropOffer(ref)
 		}
 	}
+}
+
+// putOffer records an offer to ref, replacing any it had.
+func (engine *Engine) putOffer(ref clientRef, pending offer) {
+	engine.dropOffer(ref)
+	engine.offers[ref] = pending
+	engine.offered[pending.address] = ref
+}
+
+// dropOffer withdraws ref's offer, if it has one.
+func (engine *Engine) dropOffer(ref clientRef) {
+	pending, found := engine.offers[ref]
+	if !found {
+		return
+	}
+	delete(engine.offers, ref)
+	if engine.offered[pending.address] == ref {
+		delete(engine.offered, pending.address)
+	}
+}
+
+// dropOfferOf withdraws the offer of address, whoever it went to.
+func (engine *Engine) dropOfferOf(address netip.Addr) {
+	if ref, found := engine.offered[address]; found {
+		engine.dropOffer(ref)
+	}
+}
+
+// offeredToOther reports whether address is promised to a client other than
+// ref by an offer still open at now.
+func (engine *Engine) offeredToOther(address netip.Addr, ref clientRef, now time.Time) bool {
+	holder, found := engine.offered[address]
+	return found && holder != ref && now.Before(engine.offers[holder].expires)
 }
 
 // scope returns the scope with id, or nil.
@@ -171,11 +211,7 @@ func (engine *Engine) Remove(now time.Time, address netip.Addr) *Lease {
 	if lease == nil || lease.NodeID != engine.node || !lease.holds(now) {
 		return nil
 	}
-	for ref, pending := range engine.offers {
-		if pending.address == address {
-			delete(engine.offers, ref)
-		}
-	}
+	engine.dropOfferOf(address)
 	lease.State, lease.ExpiresAt = LeaseReleased, now
 	removed := *lease
 	return &removed
@@ -189,11 +225,7 @@ func (engine *Engine) Conflict(now time.Time, address netip.Addr, holder string)
 	defer engine.mutex.Unlock()
 	for _, compiled := range engine.scopes {
 		if compiled.subnet.Contains(address) {
-			for ref, pending := range engine.offers {
-				if pending.address == address {
-					delete(engine.offers, ref)
-				}
-			}
+			engine.dropOfferOf(address)
 			return engine.decline(now, compiled, address, "conflict:"+holder)
 		}
 	}
@@ -226,7 +258,7 @@ func (engine *Engine) Handle(now time.Time, request Packet, meta Meta) Result {
 	if compiled.flags.blockRandomMACs && randomMAC(request) && !compiled.reserved(request) {
 		return Result{Drop: "locally administered MAC"}
 	}
-	exchange := &exchange{engine: engine, scope: compiled, serverID: serverID, request: request, now: now,
+	exchange := &exchange{engine: engine, scope: compiled, serverID: serverID, request: request, now: now, from: meta.From.Unmap(),
 		ref: clientRef{compiled.id, clientKey(request, compiled.flags.ignoreClientID || compiled.reserved(request))}}
 	switch request.MessageType() {
 	case Discover:

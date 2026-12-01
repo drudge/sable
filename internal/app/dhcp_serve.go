@@ -48,6 +48,8 @@ const (
 type dhcpArrival struct {
 	ifIndex int
 	to      netip.Addr
+	// from is the datagram's source address.
+	from netip.Addr
 }
 
 type dhcpConn interface {
@@ -77,6 +79,7 @@ type dhcpRequest struct {
 	payload  []byte
 	ifIndex  int
 	to       netip.Addr
+	from     netip.Addr
 	conflict *dhcpConflict
 	remove   *dhcpRemoval
 	// reload replaces the engine's view with the store's, after rows this
@@ -189,7 +192,7 @@ func (server *dhcpServer) read() error {
 			continue
 		}
 		select {
-		case server.queue <- dhcpRequest{payload: buffer[:n], ifIndex: arrival.ifIndex, to: arrival.to}:
+		case server.queue <- dhcpRequest{payload: buffer[:n], ifIndex: arrival.ifIndex, to: arrival.to, from: arrival.from}:
 		default:
 			server.stats.QueueFull.Add(1)
 		}
@@ -246,7 +249,7 @@ func (server *dhcpServer) handle(ctx context.Context, request dhcpRequest) {
 		server.stats.Dropped.Add(1)
 		return
 	}
-	meta.To = request.to
+	meta.To, meta.From = request.to, request.from
 	result := server.engine.Handle(server.now(), packet, meta)
 	if len(result.Save) > 0 && !server.commit(ctx, result.Save) {
 		return
