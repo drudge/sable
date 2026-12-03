@@ -411,6 +411,12 @@ func (validator *dnssecValidator) zoneKeys(ctx context.Context, zoneName string,
 		return cached, nil
 	}
 	if anchors := validator.trustAnchors(zoneName); len(anchors) > 0 {
+		if anchors = supportedAnchors(anchors); len(anchors) == 0 {
+			// Configured anchors that name only algorithms this validator
+			// does not follow make their zone insecure. Nothing is fetched,
+			// so there is nothing to cache.
+			return validatedZone{state: validationInsecure}, nil
+		}
 		zone, err := validator.fetchAnchoredZone(ctx, zoneName, anchors, query)
 		if err == nil {
 			validator.cacheZone(zoneName, zone)
@@ -439,6 +445,13 @@ func (validator *dnssecValidator) zoneKeys(ctx context.Context, zoneName string,
 		}
 		if err := validator.verifyWithKeys(ctx, dsRRSet, dsSignatures, parent.keys); err != nil {
 			return validatedZone{}, fmt.Errorf("validate DS for %s: %w", zoneName, err)
+		}
+		if len(supportedDS(dsRecords(dsRRSet))) == 0 {
+			// An authenticated DS set that names only algorithms or digests
+			// this validator does not follow makes the zone insecure.
+			zone := validatedZone{state: validationInsecure, expiresAt: validator.cacheExpiration(dsResponse)}
+			validator.cacheZone(zoneName, zone)
+			return zone, nil
 		}
 		zone, err := validator.fetchDelegatedZone(ctx, zoneName, dsRRSet, query)
 		if err == nil {
@@ -530,7 +543,7 @@ func (validator *dnssecValidator) fetchAnchoredZone(
 	if err := validator.verifyWithKeys(ctx, rrset, signatures, trusted); err != nil {
 		return validatedZone{}, fmt.Errorf("validate anchored DNSKEY for %s: %w", zoneName, err)
 	}
-	return validatedZone{state: validationSecure, keys: keys, expiresAt: validator.cacheExpiration(response)}, nil
+	return validatedZone{state: validationSecure, keys: supportedKeys(keys), expiresAt: validator.cacheExpiration(response)}, nil
 }
 
 func (validator *dnssecValidator) fetchDelegatedZone(
@@ -545,14 +558,14 @@ func (validator *dnssecValidator) fetchDelegatedZone(
 	}
 	rrset, signatures := findRRSet(response.Answer, zoneName, dns.TypeDNSKEY)
 	keys := dnsKeys(rrset)
-	trusted := matchingDSKeys(keys, preferredDS(dsRecords(dsRRSet)))
+	trusted := matchingDSKeys(keys, preferredDS(supportedDS(dsRecords(dsRRSet))))
 	if len(trusted) == 0 {
 		return validatedZone{}, fmt.Errorf("DNSKEY for %s does not match its DS RRset", zoneName)
 	}
 	if err := validator.verifyWithKeys(ctx, rrset, signatures, trusted); err != nil {
 		return validatedZone{}, fmt.Errorf("validate DNSKEY for %s: %w", zoneName, err)
 	}
-	return validatedZone{state: validationSecure, keys: keys, expiresAt: validator.cacheExpiration(response)}, nil
+	return validatedZone{state: validationSecure, keys: supportedKeys(keys), expiresAt: validator.cacheExpiration(response)}, nil
 }
 
 func (validator *dnssecValidator) verifyWithKeys(ctx context.Context, rrset []dns.RR, signatures []*dns.RRSIG, keys []*dns.DNSKEY) error {
