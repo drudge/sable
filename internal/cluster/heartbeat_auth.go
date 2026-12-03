@@ -2,10 +2,12 @@ package cluster
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,6 +21,11 @@ const (
 	// headers, so they need no protocol negotiation.
 	nodeSignatureHeader = "X-Sable-Cluster-Node-Signature"
 	nodeKeyHeader       = "X-Sable-Cluster-Node-Key"
+	// nodePQSignatureHeader and nodePQKeyHeader carry the sender's ML-DSA-65
+	// signature and public key beside the Ed25519 ones. Releases before
+	// them ignore the headers the same way.
+	nodePQSignatureHeader = "X-Sable-Cluster-Node-PQ-Signature"
+	nodePQKeyHeader       = "X-Sable-Cluster-Node-PQ-Key"
 
 	// maximumRetiredStatusKeys bounds the status keys a primary remembers
 	// from earlier removals.
@@ -29,6 +36,9 @@ const (
 // anything else signed with the same key.
 const nodeSignatureContext = "sable cluster heartbeat v1\n"
 
+// nodePQSignatureContext is the ML-DSA context string for the same purpose.
+const nodePQSignatureContext = "sable cluster heartbeat v1"
+
 // HeartbeatProof is what a heartbeat or probe carries to show who sent it.
 type HeartbeatProof struct {
 	// HMAC is the signature under the cluster's shared status key.
@@ -37,6 +47,11 @@ type HeartbeatProof struct {
 	// public key, both base64.
 	NodeSignature string
 	NodeKey       string
+	// PQSignature and PQKey are the sender's ML-DSA-65 signature and public
+	// key, both base64. A member whose PQ key is recorded must carry both
+	// signatures, so breaking either algorithm alone forges nothing.
+	PQSignature string
+	PQKey       string
 }
 
 // HeartbeatProofFrom reads a proof from a synchronization request's headers.
@@ -45,6 +60,8 @@ func HeartbeatProofFrom(header http.Header) HeartbeatProof {
 		HMAC:          header.Get(statusSignatureHeader),
 		NodeSignature: header.Get(nodeSignatureHeader),
 		NodeKey:       header.Get(nodeKeyHeader),
+		PQSignature:   header.Get(nodePQSignatureHeader),
+		PQKey:         header.Get(nodePQKeyHeader),
 	}
 }
 
@@ -65,6 +82,30 @@ func (service *Service) setHeartbeatProof(request *http.Request, statusKey strin
 	request.Header.Set(statusSignatureHeader, heartbeatSignature(statusKey, heartbeat))
 	request.Header.Set(nodeSignatureHeader, nodeHeartbeatSignature(service.signingKey, heartbeat))
 	request.Header.Set(nodeKeyHeader, service.signingPublic)
+	request.Header.Set(nodePQSignatureHeader, nodePQHeartbeatSignature(service.pqSigningKey, heartbeat))
+	request.Header.Set(nodePQKeyHeader, service.pqSigningPublic)
+}
+
+func nodePQHeartbeatSignature(key *mldsa.PrivateKey, heartbeat Heartbeat) string {
+	contents, _ := json.Marshal(heartbeat)
+	signature, err := key.Sign(nil, contents, &mldsa.Options{Context: nodePQSignatureContext})
+	if err != nil {
+		return ""
+	}
+	return base64.RawStdEncoding.EncodeToString(signature)
+}
+
+func validNodePQHeartbeatSignature(encodedKey string, heartbeat Heartbeat, signature string) bool {
+	key, ok := decodePQSigningKey(encodedKey)
+	if !ok {
+		return false
+	}
+	decoded, err := base64.RawStdEncoding.Strict().DecodeString(strings.TrimSpace(signature))
+	if err != nil || len(decoded) != mldsa.MLDSA65SignatureSize {
+		return false
+	}
+	contents, _ := json.Marshal(heartbeat)
+	return mldsa.Verify(key, contents, decoded, &mldsa.Options{Context: nodePQSignatureContext}) == nil
 }
 
 func nodeHeartbeatSignature(key ed25519.PrivateKey, heartbeat Heartbeat) string {
@@ -108,6 +149,9 @@ func (service *Service) authenticateHeartbeatLocked(heartbeat Heartbeat, proof H
 		if !validNodeHeartbeatSignature(entry.SigningKey, heartbeat, proof.NodeSignature) {
 			return errHeartbeatSignature
 		}
+		if entry.PQSigningKey != "" && !validNodePQHeartbeatSignature(entry.PQSigningKey, heartbeat, proof.PQSignature) {
+			return errHeartbeatSignature
+		}
 		return nil
 	}
 	if validHeartbeatSignature(service.manifest.StatusKey, heartbeat, proof.HMAC) {
@@ -128,32 +172,42 @@ func (service *Service) authenticateHeartbeatLocked(heartbeat Heartbeat, proof H
 	return errHeartbeatSignature
 }
 
-// recordSigningKeyLocked lists a member's signing key the first time an
-// authenticated heartbeat offers one, so from then on only that key speaks
-// for it. Only the primary changes the manifest. The heartbeat must also carry
-// the current status key, which authenticateHeartbeatLocked already holds an
-// unkeyed member to.
+// recordSigningKeyLocked lists a member's signing keys the first time an
+// authenticated heartbeat offers them, so from then on only those keys speak
+// for it. Only the primary changes the manifest.
+//
+// The Ed25519 key of a member without one is recorded from a heartbeat that
+// also carries the current status key, which authenticateHeartbeatLocked
+// already holds an unkeyed member to. The ML-DSA key of a member with an
+// Ed25519 key but no ML-DSA key is recorded from a heartbeat that the
+// Ed25519 key signed, so a member upgrades to signing with both without
+// rejoining. Both can be recorded from the same heartbeat.
 func (service *Service) recordSigningKeyLocked(heartbeat Heartbeat, proof HeartbeatProof, now time.Time) error {
-	index := -1
-	for position, node := range service.manifest.Nodes {
-		if node.ID == heartbeat.NodeID {
-			index = position
-			break
-		}
-	}
-	if index < 0 || service.manifest.Nodes[index].SigningKey != "" || proof.NodeKey == "" {
+	index := slices.IndexFunc(service.manifest.Nodes, func(node member) bool { return node.ID == heartbeat.NodeID })
+	if index < 0 {
 		return nil
 	}
-	if !validHeartbeatSignature(service.manifest.StatusKey, heartbeat, proof.HMAC) {
-		return nil
+	entry := service.manifest.Nodes[index]
+	signingKey := entry.SigningKey
+	if signingKey == "" && proof.NodeKey != "" &&
+		validHeartbeatSignature(service.manifest.StatusKey, heartbeat, proof.HMAC) &&
+		validNodeHeartbeatSignature(proof.NodeKey, heartbeat, proof.NodeSignature) {
+		signingKey = proof.NodeKey
 	}
-	if !validNodeHeartbeatSignature(proof.NodeKey, heartbeat, proof.NodeSignature) {
+	pqSigningKey := entry.PQSigningKey
+	if pqSigningKey == "" && signingKey != "" && proof.PQKey != "" &&
+		validNodeHeartbeatSignature(signingKey, heartbeat, proof.NodeSignature) &&
+		validNodePQHeartbeatSignature(proof.PQKey, heartbeat, proof.PQSignature) {
+		pqSigningKey = proof.PQKey
+	}
+	if signingKey == entry.SigningKey && pqSigningKey == entry.PQSigningKey {
 		return nil
 	}
 	candidate := cloneManifest(service.manifest)
 	candidate.Generation++
 	candidate.UpdatedAt = now
-	candidate.Nodes[index].SigningKey = proof.NodeKey
+	candidate.Nodes[index].SigningKey = signingKey
+	candidate.Nodes[index].PQSigningKey = pqSigningKey
 	if err := writeManifest(service.directory, candidate); err != nil {
 		return err
 	}

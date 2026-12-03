@@ -346,6 +346,14 @@ refuses the probe and isn't told to step down.
   member still on a release before node keys can't be told apart from the
   removed server after a removal, so it has to join the cluster again. Upgrade
   every member before removing one when you can.
+
+  Node keys are a pair: an Ed25519 key and a post-quantum ML-DSA-65 key derived
+  from the same sealed seed. A heartbeat must carry valid signatures under both,
+  so breaking one algorithm alone can't forge a member. A member that joined
+  before ML-DSA keys keeps signing with Ed25519 alone until it upgrades; the
+  primary records its ML-DSA key from the first heartbeat its Ed25519 key signs,
+  and requires both from then on. A node that then goes back to an older
+  release has to join the cluster again.
 - **Leave Cluster** runs on a replica. It stops synchronization and keeps the
   node's current DNS data as a standalone deployment. Remove the stale member
   from the primary separately.

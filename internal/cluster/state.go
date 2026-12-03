@@ -117,6 +117,7 @@ func (service *Service) refreshPrimaryStateLeader(ctx context.Context) error {
 		service.manifest.Nodes[memberIndex].TrustAnchor != string(service.localTrustAnchorPEM) ||
 		service.manifest.Nodes[memberIndex].Version != service.version ||
 		service.manifest.Nodes[memberIndex].SigningKey != service.signingPublic ||
+		service.manifest.Nodes[memberIndex].PQSigningKey != service.pqSigningPublic ||
 		!slices.Equal(service.manifest.Nodes[memberIndex].Addresses, localAddresses))
 	// The primary must always carry the primary role in its own entry. Nothing
 	// else restores it, so heal a role that was flipped out from under us (for
@@ -154,6 +155,7 @@ func (service *Service) refreshPrimaryStateLeader(ctx context.Context) error {
 		candidate.Nodes[memberIndex].Version = service.version
 		candidate.Nodes[memberIndex].Addresses = localAddresses
 		candidate.Nodes[memberIndex].SigningKey = service.signingPublic
+		candidate.Nodes[memberIndex].PQSigningKey = service.pqSigningPublic
 	}
 	if roleChanged {
 		candidate.Nodes[memberIndex].Role = RolePrimary
