@@ -8,6 +8,50 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.10.0-beta.3] - 2026-12-03
+
+Sable 1.10.0-beta.3 gets clusters and sign-in ready for quantum computers,
+and has DNSSEC validation follow the current rules for old and unknown
+algorithms.
+
+### Upgrading from 1.10.0-beta.2
+
+- **Rolling a node back below this release means rejoining it.** Once a node
+  has run this release, the primary expects its post-quantum signature as
+  well, and an older release can't send one.
+- **After you upgrade to post-quantum certificates, keep every node on this
+  release or later.** Older releases can't read the new certificate
+  authority.
+- **Zones signed only with RSASHA1 now resolve as insecure.** They still
+  answer, but without the authenticated-data flag. (RFC 9905)
+
+### Post-quantum clusters
+
+- **Nodes sign to each other with ML-DSA as well as Ed25519.** Forging a
+  node's messages now takes breaking both. A node signs with both keys from
+  the first time it runs this release, and there's no new key file to back up.
+- **New clusters get ML-DSA certificates for node-to-node traffic.** Sable
+  Private CA now issues an ML-DSA certificate beside the ECDSA one. Other
+  Sable nodes use the ML-DSA certificate. Browsers and phones keep the ECDSA
+  certificate.
+- **Existing clusters upgrade in one click.** Once every node runs this
+  release, **Upgrade to Post-Quantum** on the primary's Cluster page has each
+  node add its ML-DSA certificate within a minute, with no restart. The card
+  shows where each node stands. Nodes using ACME or imported certificates are
+  left as they are.
+
+### Sign-in
+
+- **New passkeys can use ML-DSA.** Sable offers ML-DSA first when you add a
+  passkey. Authenticators that don't support it pick ECDSA as before.
+  Existing passkeys keep working.
+
+### DNSSEC
+
+- **Zones signed with algorithms Sable can't check resolve instead of
+  failing.** Ed448 zones, and zones signed with any other algorithm Sable
+  can't verify, returned SERVFAIL. They now answer as insecure. (RFC 6840)
+
 ## [1.10.0-beta.2] - 2026-12-01
 
 Sable 1.10.0-beta.2 fixes problems found in 1.10.0-beta.1 with DNSSEC answers,
