@@ -49,6 +49,10 @@ type Server struct {
 	listener      net.Listener
 	httpsListener net.Listener
 	certificate   atomic.Pointer[tls.Certificate]
+	// pqCertificate is the ML-DSA certificate beside certificate, served
+	// only to Sable nodes that ask for it; see certificateFor. Nil when the
+	// deployment has none.
+	pqCertificate atomic.Pointer[tls.Certificate]
 	logger        *slog.Logger
 	stats         interface {
 		Stats() dnsserver.Stats

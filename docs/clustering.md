@@ -44,6 +44,15 @@ defaults to **Sable Private CA**; existing ACME and configured certificate setup
 retain their source selection. Cluster trust does not make a certificate trusted
 by browsers automatically.
 
+**Sable Private CA** makes two certificate chains: an ECDSA one, and a
+post-quantum ML-DSA-65 one beside it (`node-certificate-mldsa.pem` and
+`node-private-key-mldsa.pem`). The trust anchor holds both CAs. Browsers,
+phones and DNS clients always get the ECDSA certificate. A Sable node gets the
+ML-DSA certificate only when its pinned anchor for that node already includes
+the ML-DSA CA, so a node that hasn't learned the new anchor keeps verifying the
+ECDSA one. Either way the connection's key exchange is the X25519MLKEM768
+hybrid. ACME and imported certificates stay classical.
+
 ## Create the primary
 
 1. Open **Cluster → Initialize Primary**.
