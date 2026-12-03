@@ -13,6 +13,7 @@ import (
 
 	"github.com/drudge/sable/internal/auth"
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
@@ -146,7 +147,7 @@ func (server *Server) beginPasskeyRegistration(writer http.ResponseWriter, reque
 	for _, key := range account.Keys {
 		exclusions = append(exclusions, key.Descriptor())
 	}
-	options, session, err := party.BeginRegistration(account, webauthn.WithExclusions(exclusions))
+	options, session, err := party.BeginRegistration(account, webauthn.WithExclusions(exclusions), webauthn.WithCredentialParameters(passkeyCredentialParameters()))
 	if err != nil {
 		passkeyError(writer, http.StatusInternalServerError, "Unable to start passkey registration.")
 		return
@@ -316,4 +317,18 @@ func (server *Server) requirePasskeysEnabled(writer http.ResponseWriter) bool {
 	}
 	passkeyError(writer, http.StatusForbidden, "Passkeys are disabled by the administrator.")
 	return false
+}
+
+// passkeyCredentialParameters lists the algorithms a new passkey may use, in
+// order of preference. ML-DSA comes first so an authenticator that supports
+// it makes a post-quantum passkey; the classical defaults follow, so every
+// other authenticator works as before. Passkeys already registered keep the
+// algorithm they were made with.
+func passkeyCredentialParameters() []protocol.CredentialParameter {
+	parameters := []protocol.CredentialParameter{
+		{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA65},
+		{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA44},
+		{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA87},
+	}
+	return append(parameters, webauthn.CredentialParametersDefault()...)
 }

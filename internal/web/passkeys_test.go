@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -30,10 +31,13 @@ const testPasskeyOrigin = "https://sable.example"
 
 type virtualPasskey struct {
 	private *ecdsa.PrivateKey
-	rpID    string
-	id      []byte
-	handle  string
-	count   uint32
+	// pq, when set, makes this an ML-DSA-65 passkey (COSE key type AKP)
+	// instead of an ES256 one.
+	pq     *mldsa.PrivateKey
+	rpID   string
+	id     []byte
+	handle string
+	count  uint32
 }
 
 func jsonBytes(t *testing.T, value any) []byte {
@@ -65,7 +69,7 @@ func (key *virtualPasskey) response(t *testing.T, challenge, origin string, regi
 	data = binary.BigEndian.AppendUint32(data, key.count)
 	response := map[string]any{"clientDataJSON": base64url(client)}
 	if register {
-		cose, err := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: key.private.X.FillBytes(make([]byte, 32)), -3: key.private.Y.FillBytes(make([]byte, 32))})
+		cose, err := key.coseKey()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,8 +86,7 @@ func (key *virtualPasskey) response(t *testing.T, challenge, origin string, regi
 	} else {
 		clientHash := sha256.Sum256(client)
 		signed := append(append([]byte{}, data...), clientHash[:]...)
-		digest := sha256.Sum256(signed)
-		signature, err := ecdsa.SignASN1(rand.Reader, key.private, digest[:])
+		signature, err := key.sign(signed)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,13 +97,43 @@ func (key *virtualPasskey) response(t *testing.T, challenge, origin string, regi
 	return jsonBytes(t, map[string]any{"id": base64url(key.id), "rawId": base64url(key.id), "type": "public-key", "response": response, "clientExtensionResults": map[string]any{}})
 }
 
-func TestPasskeyRegistrationAndPasswordlessLogin(t *testing.T) {
+func (key *virtualPasskey) coseKey() ([]byte, error) {
+	if key.pq != nil {
+		// RFC 9964 AKP key (kty 7) for ML-DSA-65 (alg -49).
+		return cbor.Marshal(map[int]any{1: 7, 3: -49, -1: key.pq.PublicKey().Bytes()})
+	}
+	return cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: key.private.X.FillBytes(make([]byte, 32)), -3: key.private.Y.FillBytes(make([]byte, 32))})
+}
+
+func (key *virtualPasskey) sign(signed []byte) ([]byte, error) {
+	if key.pq != nil {
+		// ML-DSA signs the message itself, not a digest of it.
+		return key.pq.Sign(rand.Reader, signed, &mldsa.Options{})
+	}
+	digest := sha256.Sum256(signed)
+	return ecdsa.SignASN1(rand.Reader, key.private, digest[:])
+}
+
+// passkeyHarness is a signed-in admin on a test server, with helpers to
+// drive passkey ceremonies against it.
+type passkeyHarness struct {
+	t           *testing.T
+	database    *store.Store
+	service     *auth.Service
+	server      *Server
+	credentials auth.Credentials
+	principal   auth.Principal
+	ceremony    *http.Cookie
+}
+
+func newPasskeyHarness(t *testing.T) *passkeyHarness {
+	t.Helper()
 	ctx := context.Background()
 	database, err := store.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "sable.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer database.Close()
+	t.Cleanup(func() { database.Close() })
 	service, err := auth.NewService(database, auth.Options{LoginAttempts: 100})
 	if err != nil {
 		t.Fatal(err)
@@ -114,49 +147,60 @@ func TestPasskeyRegistrationAndPasswordlessLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &Server{auth: service, securityEnabled: true, crossOrigin: http.NewCrossOriginProtection(), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	return &passkeyHarness{t: t, database: database, service: service, server: server, credentials: credentials, principal: principal}
+}
+
+func (harness *passkeyHarness) call(handler http.HandlerFunc, path string, body []byte, authenticated bool) *httptest.ResponseRecorder {
+	request := httptest.NewRequest("POST", testPasskeyOrigin+path, bytes.NewReader(body))
+	request.Header.Set("Origin", testPasskeyOrigin)
+	request.Header.Set("X-Sable-Passkey", "1")
+	request.Header.Set("Content-Type", "application/json")
+	if harness.ceremony != nil {
+		request.AddCookie(harness.ceremony)
+	}
+	if authenticated {
+		request.AddCookie(&http.Cookie{Name: harness.server.sessionCookieName(), Value: harness.credentials.SessionToken})
+		request.Header.Set("X-CSRF-Token", harness.principal.CSRFToken)
+	}
+	response := httptest.NewRecorder()
+	harness.server.accessControl(handler).ServeHTTP(response, request)
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == harness.server.sessionCookieName()+"_passkey" {
+			harness.ceremony = cookie
+		}
+	}
+	return response
+}
+
+// options returns the challenge and user handle of a ceremony's options.
+func (harness *passkeyHarness) options(response *httptest.ResponseRecorder) (string, string) {
+	harness.t.Helper()
+	if response.Code != 200 {
+		harness.t.Fatalf("options status %d: %s", response.Code, response.Body.String())
+	}
+	var value struct {
+		PublicKey struct {
+			Challenge string
+			User      struct{ ID string }
+		}
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
+		harness.t.Fatal(err)
+	}
+	return value.PublicKey.Challenge, value.PublicKey.User.ID
+}
+
+func TestPasskeyRegistrationAndPasswordlessLogin(t *testing.T) {
+	ctx := context.Background()
+	harness := newPasskeyHarness(t)
+	database, service, server := harness.database, harness.service, harness.server
+	credentials, principal := harness.credentials, harness.principal
+	call, options := harness.call, harness.options
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := virtualPasskey{private: private, id: []byte("test-credential-id")}
-	var ceremony *http.Cookie
-	call := func(handler http.HandlerFunc, path string, body []byte, authenticated bool) *httptest.ResponseRecorder {
-		request := httptest.NewRequest("POST", testPasskeyOrigin+path, bytes.NewReader(body))
-		request.Header.Set("Origin", testPasskeyOrigin)
-		request.Header.Set("X-Sable-Passkey", "1")
-		request.Header.Set("Content-Type", "application/json")
-		if ceremony != nil {
-			request.AddCookie(ceremony)
-		}
-		if authenticated {
-			request.AddCookie(&http.Cookie{Name: server.sessionCookieName(), Value: credentials.SessionToken})
-			request.Header.Set("X-CSRF-Token", principal.CSRFToken)
-		}
-		response := httptest.NewRecorder()
-		server.accessControl(handler).ServeHTTP(response, request)
-		for _, cookie := range response.Result().Cookies() {
-			if cookie.Name == server.sessionCookieName()+"_passkey" {
-				ceremony = cookie
-			}
-		}
-		return response
-	}
-	options := func(response *httptest.ResponseRecorder) (string, string) {
-		t.Helper()
-		if response.Code != 200 {
-			t.Fatalf("options status %d: %s", response.Code, response.Body.String())
-		}
-		var value struct {
-			PublicKey struct {
-				Challenge string
-				User      struct{ ID string }
-			}
-		}
-		if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
-			t.Fatal(err)
-		}
-		return value.PublicKey.Challenge, value.PublicKey.User.ID
-	}
 	challenge, handle := options(call(server.beginPasskeyRegistration, "/ui/profile/passkeys/begin?name=Test%20device", nil, true))
 	key.handle = handle
 	registration := key.response(t, challenge, testPasskeyOrigin, true, 0x45)
