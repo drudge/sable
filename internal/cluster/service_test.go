@@ -745,8 +745,12 @@ func TestPrivateClusterCATrustIsBundledAndPersistsOnReplica(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport := trustedClient.Transport.(*http.Transport)
-	if subjects := transport.TLSClientConfig.RootCAs.Subjects(); len(subjects) != 1 {
-		t.Fatalf("cluster trust pool contains %d roots, want the pinned cluster CA only", len(subjects))
+	// The generated anchor holds the classical CA and the ML-DSA one.
+	if subjects := transport.TLSClientConfig.RootCAs.Subjects(); len(subjects) != 2 {
+		t.Fatalf("cluster trust pool contains %d roots, want the pinned cluster CAs only", len(subjects))
+	}
+	if !slices.Contains(transport.TLSClientConfig.NextProtos, certificates.PQPeerProtocol) {
+		t.Fatalf("a client trusting an ML-DSA CA does not ask for the ML-DSA certificate: %v", transport.TLSClientConfig.NextProtos)
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "127.0.0.1", Roots: transport.TLSClientConfig.RootCAs}); err != nil {
 		t.Fatalf("bundled CA does not trust the leader certificate: %v", err)
@@ -1600,5 +1604,31 @@ func TestRefreshPrimaryStateDiscardsCaptureAfterStateReplacement(t *testing.T) {
 				t.Fatalf("stale capture overwrote replacement: %+v", service.manifest)
 			}
 		})
+	}
+}
+
+// A node whose pinned anchor has only a classical CA, such as one enrolled
+// before ML-DSA certificates or one that hasn't heard of the upgrade yet,
+// doesn't ask for the ML-DSA certificate, so it keeps verifying the one its
+// anchor covers.
+func TestClassicalAnchorDoesNotAskForMLDSA(t *testing.T) {
+	directory := t.TempDir()
+	generated, err := certificates.New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)), directory).GenerateClusterPKI(context.Background(), certificates.ClusterPKIOptions{
+		NodeName: "dns-1", Names: []string{"127.0.0.1"}, ValidFor: 24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := os.ReadFile(filepath.Join(directory, generated.CAFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	classical, _ := pem.Decode(anchor)
+	client, err := httpClientWithClusterTrust(nil, pem.EncodeToMemory(classical))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protocols := client.Transport.(*http.Transport).TLSClientConfig.NextProtos; slices.Contains(protocols, certificates.PQPeerProtocol) {
+		t.Fatalf("a classical-only anchor asked for ML-DSA: %v", protocols)
 	}
 }

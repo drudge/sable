@@ -220,6 +220,16 @@ func (manager *Manager) GenerateClusterPKI(_ context.Context, options ClusterPKI
 	if err := commitKeyPair(nodeCertificateFile, nodePrivateKeyFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: nodeDER}), nodeKeyPEM); err != nil {
 		return GeneratedCertificate{}, err
 	}
+	pqCertificateFile, pqKeyFile := PQCompanionPaths(nodeCertificateFile, nodePrivateKeyFile)
+	pq := clusterPQ{
+		caFile: caCertificateFile, caKeyFile: filepath.Join(directory, "cluster-ca-mldsa-private-key.pem"),
+		certificateFile: pqCertificateFile, keyFile: pqKeyFile,
+		nodeName: strings.TrimSpace(options.NodeName), dnsNames: dnsNames, ipAddresses: ipAddresses,
+		now: now, validFor: validFor,
+	}
+	if err := pq.write(); err != nil {
+		return GeneratedCertificate{}, err
+	}
 	manager.logger.Info("private cluster PKI generated", "node", options.NodeName, "names", options.Names, "node_expires", nodeTemplate.NotAfter)
 	return GeneratedCertificate{
 		CAFile:           filepath.Join(configuredDirectory, "cluster-ca.pem"),

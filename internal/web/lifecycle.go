@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/drudge/sable/internal/certificates"
 )
 
 // requestBodyDeadline gives every request, DNS over HTTPS included, a much
@@ -72,14 +76,8 @@ func (server *Server) StartTLS(address, certificateFile, privateKeyFile string, 
 		return fmt.Errorf("listen for HTTPS web console on %s: %w", address, err)
 	}
 	tlsListener := tls.NewListener(listener, &tls.Config{
-		MinVersion: minimumVersion,
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			certificate := server.certificate.Load()
-			if certificate == nil {
-				return nil, errors.New("public TLS certificate is unavailable")
-			}
-			return certificate, nil
-		},
+		MinVersion:     minimumVersion,
+		GetCertificate: server.certificateFor,
 	})
 	server.httpsListener = tlsListener
 	go func() {
@@ -95,8 +93,42 @@ func (server *Server) ReplaceCertificate(certificateFile, privateKeyFile string)
 	if err != nil {
 		return fmt.Errorf("load public TLS certificate: %w", err)
 	}
+	pqCertificate, err := loadPQCompanion(certificateFile, privateKeyFile)
+	if err != nil {
+		return err
+	}
 	server.certificate.Store(&certificate)
+	server.pqCertificate.Store(pqCertificate)
 	return nil
+}
+
+// loadPQCompanion loads the ML-DSA certificate that sits beside a generated
+// cluster certificate, or returns nil when there is none.
+func loadPQCompanion(certificateFile, privateKeyFile string) (*tls.Certificate, error) {
+	pqCertificateFile, pqKeyFile := certificates.PQCompanionPaths(certificateFile, privateKeyFile)
+	if _, err := os.Stat(pqCertificateFile); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	certificate, err := tls.LoadX509KeyPair(pqCertificateFile, pqKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load ML-DSA cluster certificate: %w", err)
+	}
+	return &certificate, nil
+}
+
+// certificateFor picks the certificate for one handshake. A Sable node that
+// trusts this node's ML-DSA cluster CA says so with certificates.PQPeerProtocol
+// and gets the ML-DSA certificate; everyone else, browsers and phones
+// included, gets the classical one, exactly as before.
+func (server *Server) certificateFor(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if pq := server.pqCertificate.Load(); pq != nil && slices.Contains(hello.SupportedProtos, certificates.PQPeerProtocol) && hello.SupportsCertificate(pq) == nil {
+		return pq, nil
+	}
+	certificate := server.certificate.Load()
+	if certificate == nil {
+		return nil, errors.New("public TLS certificate is unavailable")
+	}
+	return certificate, nil
 }
 
 func (server *Server) Close(ctx context.Context) error {

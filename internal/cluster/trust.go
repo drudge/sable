@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/drudge/sable/internal/certificates"
 )
 
 // The HTTPS listener can reload a regenerated certificate while cluster trust
@@ -231,6 +233,14 @@ func httpClientWithClusterTrust(base *http.Client, trustAnchor []byte) (*http.Cl
 		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
 	}
 	transport.TLSClientConfig.RootCAs = pool
+	if certificates.ContainsMLDSA(trustAnchor) {
+		// This node trusts an ML-DSA CA for the one it calls, so it asks
+		// for the ML-DSA certificate; see certificates.PQPeerProtocol. A
+		// node whose pinned anchor has no ML-DSA CA yet doesn't ask, and
+		// keeps verifying the classical certificate until the anchor with
+		// both reaches it.
+		transport.TLSClientConfig.NextProtos = append(slices.Clone(transport.TLSClientConfig.NextProtos), certificates.PQPeerProtocol)
+	}
 	client.Transport = transport
 	return &client, nil
 }
