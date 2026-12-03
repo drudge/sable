@@ -469,6 +469,7 @@ func routeTable() []route {
 		{pattern: "POST /ui/cluster/enrollment-tokens", handler: (*Server).createClusterEnrollmentToken, perm: auth.PermissionClusterWrite},
 		{pattern: "POST /ui/cluster/nodes/{node}/promote", handler: (*Server).promoteClusterNode, perm: auth.PermissionClusterWrite, replicaLocal: true},
 		{pattern: "POST /ui/cluster/nodes/{node}/remove", handler: (*Server).removeClusterNode, perm: auth.PermissionClusterWrite},
+		{pattern: "POST /ui/cluster/pq-certificates", handler: (*Server).enablePQCertificates, perm: auth.PermissionClusterWrite},
 		{pattern: "POST /ui/cluster/leave", handler: (*Server).leaveCluster, perm: auth.PermissionClusterWrite, replicaLocal: true},
 		{pattern: "POST /ui/cluster/delete", handler: (*Server).deleteCluster, perm: auth.PermissionClusterWrite},
 		{pattern: "POST /ui/cluster/restart", handler: (*Server).restartServer, perm: auth.PermissionClusterWrite, replicaLocal: true},

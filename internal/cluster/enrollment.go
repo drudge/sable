@@ -102,6 +102,8 @@ type JoinConfiguration struct {
 	Members        []Member       `json:"members"`
 	UpdateCommand  *UpdateCommand `json:"update_command,omitempty"`
 	UpdateProtocol int            `json:"update_protocol,omitempty"`
+	// PQCertificates carries the manifest's flag of the same name.
+	PQCertificates bool `json:"pq_certificates,omitempty"`
 	// AlertProtocol is set only on synchronization, by a primary that takes
 	// replicas' own alerts in their heartbeats.
 	AlertProtocol int `json:"alert_protocol,omitempty"`
@@ -454,7 +456,7 @@ func joinConfiguration(source *manifest, stateSnapshot []byte) JoinConfiguration
 		FormatVersion: source.FormatVersion, ClusterID: source.ClusterID, ClusterDomain: source.ClusterDomain,
 		Generation: source.Generation, Term: source.Term, UpdatedAt: source.UpdatedAt, PrimaryID: source.PrimaryID,
 		StatusKey: source.StatusKey, StateDigest: source.StateDigest, StateSnapshot: stateSnapshot,
-		Members: make([]Member, 0, len(source.Nodes)),
+		PQCertificates: source.PQCertificates, Members: make([]Member, 0, len(source.Nodes)),
 	}
 	for _, node := range source.Nodes {
 		configuration.Members = append(configuration.Members, Member{
@@ -471,7 +473,8 @@ func manifestFromJoinConfiguration(source JoinConfiguration) *manifest {
 	result := &manifest{
 		FormatVersion: source.FormatVersion, ClusterID: source.ClusterID, ClusterDomain: source.ClusterDomain,
 		Generation: source.Generation, Term: source.Term, UpdatedAt: source.UpdatedAt, PrimaryID: source.PrimaryID,
-		StatusKey: source.StatusKey, StateDigest: source.StateDigest, Nodes: make([]member, 0, len(source.Members)),
+		StatusKey: source.StatusKey, StateDigest: source.StateDigest, PQCertificates: source.PQCertificates,
+		Nodes: make([]member, 0, len(source.Members)),
 	}
 	for _, node := range source.Members {
 		result.Nodes = append(result.Nodes, member{

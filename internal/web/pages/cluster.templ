@@ -58,6 +58,9 @@ type ClusterPageView struct {
 	JoinAddresses string
 	DNSServiceAddresses string
  ExistingClusterCA bool
+	// PQ is the post-quantum certificates card, nil before the cluster
+	// exists.
+	PQ *ClusterPQView
 }
 
 type ClusterNodeView struct {
@@ -157,6 +160,9 @@ templ ClusterContent(view ClusterPageView) {
 				}
 				if view.Initialized {
 					@ClusterUpdatePanel(view.Update, false)
+				}
+				if view.PQ != nil {
+					@ClusterPQCard(*view.PQ, view.LocalRole)
 				}
 				@components.Card(components.CardProps{Class: "cluster-details"}) {
 					@components.CardHeader(components.CardHeaderProps{Title: "Local Node"}) {

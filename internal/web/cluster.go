@@ -699,6 +699,9 @@ func (server *Server) clusterView(request *http.Request, message, errorMessage s
 	}
 	view.CertificateSource = clusterCertificateSource(configuration, baseDirectory)
 	view.ExistingClusterCA = configuration.Cluster.TrustAnchorFile != ""
+	if state.Initialized {
+		view.PQ = server.pqCertificateView()
+	}
 	view.HTTPSListen = configuration.Server.HTTPSListen
 	view.CertificateMode = configuration.EncryptedDNS.CertificateMode
 	view.CertificateFile = configuration.EncryptedDNS.CertificateFile
