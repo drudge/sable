@@ -12,6 +12,8 @@ func signedProof(sender *Service, statusKey string, heartbeat Heartbeat) Heartbe
 		HMAC:          heartbeatSignature(statusKey, heartbeat),
 		NodeSignature: nodeHeartbeatSignature(sender.signingKey, heartbeat),
 		NodeKey:       sender.signingPublic,
+		PQSignature:   nodePQHeartbeatSignature(sender.pqSigningKey, heartbeat),
+		PQKey:         sender.pqSigningPublic,
 	}
 }
 

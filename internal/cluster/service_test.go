@@ -1526,7 +1526,7 @@ func (roundTripper serviceRoundTripper) RoundTrip(request *http.Request) (*http.
 		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
 			return nil, err
 		}
-		input.SigningKey = JoinSigningKeyFrom(request.Header)
+		input.ReadSigningKeys(request.Header)
 		configuration, err := roundTripper.primary.Enroll(request.Context(), input)
 		body = configuration
 		status = http.StatusCreated

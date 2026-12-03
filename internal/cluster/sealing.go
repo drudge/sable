@@ -3,7 +3,10 @@ package cluster
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -153,4 +156,39 @@ func decodeSigningKey(value string) (ed25519.PublicKey, bool) {
 		return nil, false
 	}
 	return ed25519.PublicKey(decoded), true
+}
+
+// pqSigningKeyInfo separates the ML-DSA seed derived from the signing key
+// file from any other use of that seed.
+const pqSigningKeyInfo = "sable cluster ML-DSA-65 signing key v1"
+
+// derivePQSigningKey derives this node's ML-DSA-65 key from its Ed25519 seed,
+// so the one sealed key file holds both and nothing new is stored. A node
+// that makes a new signing key gets a new ML-DSA key with it.
+func derivePQSigningKey(key ed25519.PrivateKey) (*mldsa.PrivateKey, error) {
+	seed, err := hkdf.Key(sha256.New, key.Seed(), nil, pqSigningKeyInfo, mldsa.PrivateKeySize)
+	if err != nil {
+		return nil, fmt.Errorf("derive cluster ML-DSA signing key: %w", err)
+	}
+	private, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
+	if err != nil {
+		return nil, fmt.Errorf("derive cluster ML-DSA signing key: %w", err)
+	}
+	return private, nil
+}
+
+func encodePQSigningKey(key *mldsa.PublicKey) string {
+	return base64.RawStdEncoding.EncodeToString(key.Bytes())
+}
+
+func decodePQSigningKey(value string) (*mldsa.PublicKey, bool) {
+	decoded, err := base64.RawStdEncoding.Strict().DecodeString(value)
+	if err != nil || len(decoded) != mldsa.MLDSA65PublicKeySize {
+		return nil, false
+	}
+	key, err := mldsa.NewPublicKey(mldsa.MLDSA65(), decoded)
+	if err != nil {
+		return nil, false
+	}
+	return key, true
 }

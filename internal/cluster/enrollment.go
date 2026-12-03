@@ -51,14 +51,18 @@ type JoinRequest struct {
 	Version      string   `json:"version"`
 	// SigningKey is the joining node's heartbeat public key. It travels in
 	// a header rather than the body, because an older primary refuses
-	// fields it does not know; see JoinSigningKeyFrom.
+	// fields it does not know; see ReadSigningKeys.
 	SigningKey string `json:"-"`
+	// PQSigningKey is the joining node's ML-DSA-65 heartbeat public key,
+	// also sent in a header; see ReadSigningKeys.
+	PQSigningKey string `json:"-"`
 }
 
-// JoinSigningKeyFrom reads the joining node's signing key from an
+// ReadSigningKeys fills in the joining node's signing keys from an
 // enrollment request's headers.
-func JoinSigningKeyFrom(header http.Header) string {
-	return strings.TrimSpace(header.Get(nodeKeyHeader))
+func (request *JoinRequest) ReadSigningKeys(header http.Header) {
+	request.SigningKey = strings.TrimSpace(header.Get(nodeKeyHeader))
+	request.PQSigningKey = strings.TrimSpace(header.Get(nodePQKeyHeader))
 }
 
 type JoinOptions struct {
@@ -79,6 +83,9 @@ type Member struct {
 	// SigningKey is the member's heartbeat public key; see member.SigningKey.
 	// A release that does not know it passes over it.
 	SigningKey string `json:"signing_key,omitempty"`
+	// PQSigningKey is the member's ML-DSA-65 heartbeat public key; see
+	// member.PQSigningKey. Releases before it pass over it too.
+	PQSigningKey string `json:"pq_signing_key,omitempty"`
 }
 
 type JoinConfiguration struct {
@@ -223,6 +230,9 @@ func (service *Service) Enroll(ctx context.Context, request JoinRequest) (JoinCo
 	// authenticated heartbeat instead.
 	if _, ok := decodeSigningKey(request.SigningKey); ok {
 		enrolled.SigningKey = request.SigningKey
+		if _, ok := decodePQSigningKey(request.PQSigningKey); ok {
+			enrolled.PQSigningKey = request.PQSigningKey
+		}
 	}
 	if existingIndex >= 0 {
 		enrolled.CreatedAt = candidate.Nodes[existingIndex].CreatedAt
@@ -343,6 +353,7 @@ func (service *Service) requestEnrollment(ctx context.Context, primary *url.URL,
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set(nodeKeyHeader, service.signingPublic)
+	httpRequest.Header.Set(nodePQKeyHeader, service.pqSigningPublic)
 	response, err := client.Do(httpRequest)
 	if err != nil {
 		return JoinConfiguration{}, fmt.Errorf("contact cluster primary: %w", err)
@@ -450,7 +461,7 @@ func joinConfiguration(source *manifest, stateSnapshot []byte) JoinConfiguration
 			ID: node.ID, Name: node.Name, AdvertiseURL: node.AdvertiseURL,
 			TrustAnchor: node.TrustAnchor,
 			Addresses:   append([]string(nil), node.Addresses...), Role: node.Role,
-			Version: node.Version, CreatedAt: node.CreatedAt, SigningKey: node.SigningKey,
+			Version: node.Version, CreatedAt: node.CreatedAt, SigningKey: node.SigningKey, PQSigningKey: node.PQSigningKey,
 		})
 	}
 	return configuration
@@ -467,7 +478,7 @@ func manifestFromJoinConfiguration(source JoinConfiguration) *manifest {
 			ID: node.ID, Name: node.Name, AdvertiseURL: node.AdvertiseURL,
 			TrustAnchor: node.TrustAnchor,
 			Addresses:   append([]string(nil), node.Addresses...), Role: node.Role,
-			Version: node.Version, CreatedAt: node.CreatedAt, SigningKey: node.SigningKey,
+			Version: node.Version, CreatedAt: node.CreatedAt, SigningKey: node.SigningKey, PQSigningKey: node.PQSigningKey,
 		})
 	}
 	return result

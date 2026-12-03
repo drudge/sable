@@ -591,7 +591,7 @@ func (server *Server) enrollClusterNodeAPI(writer http.ResponseWriter, request *
 		apiError(writer, http.StatusBadRequest, "invalid cluster enrollment request")
 		return
 	}
-	input.SigningKey = cluster.JoinSigningKeyFrom(request.Header)
+	input.ReadSigningKeys(request.Header)
 	configuration, err := server.cluster.Enroll(request.Context(), input)
 	if err != nil {
 		server.logger.Warn("enroll cluster replica", "node_id", input.NodeID, "client", requestClientIP(request), "error", err)

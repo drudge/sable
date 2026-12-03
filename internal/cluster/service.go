@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -186,6 +187,10 @@ type member struct {
 	// member's heartbeats and probes must carry a signature under it, and
 	// the shared status key no longer proves who sent them.
 	SigningKey string `json:"signing_key,omitempty"`
+	// PQSigningKey is the member's ML-DSA-65 public key. Once it is set, the
+	// member's heartbeats and probes must carry a signature under it as well
+	// as under SigningKey. Releases before it ignore the field.
+	PQSigningKey string `json:"pq_signing_key,omitempty"`
 }
 
 type manifest struct {
@@ -237,6 +242,8 @@ type Service struct {
 	snapshotUnreadable bool
 	signingKey         ed25519.PrivateKey
 	signingPublic      string
+	pqSigningKey       *mldsa.PrivateKey
+	pqSigningPublic    string
 	version            string
 	startedAt          time.Time
 	manifest           *manifest
@@ -358,10 +365,16 @@ func Open(options Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	pqSigningKey, err := derivePQSigningKey(signingKey)
+	if err != nil {
+		return nil, err
+	}
 	service := &Service{
 		sealer: options.Sealer, signingKey: signingKey,
-		signingPublic: encodeSigningKey(signingKey.Public().(ed25519.PublicKey)),
-		directory:     options.DataDirectory, nodeID: nodeID,
+		signingPublic:   encodeSigningKey(signingKey.Public().(ed25519.PublicKey)),
+		pqSigningKey:    pqSigningKey,
+		pqSigningPublic: encodePQSigningKey(pqSigningKey.PublicKey()),
+		directory:       options.DataDirectory, nodeID: nodeID,
 		nodeName: strings.TrimSpace(options.NodeName), configuredName: strings.TrimSpace(options.NodeName),
 		advertiseURL:                   strings.TrimRight(strings.TrimSpace(options.AdvertiseURL), "/"),
 		httpsListen:                    strings.TrimSpace(options.HTTPSListen),
@@ -551,7 +564,7 @@ func (service *Service) Initialize(ctx context.Context, domain string, addresses
 			ID: service.nodeID, Name: service.nodeName, AdvertiseURL: service.advertiseURL,
 			TrustAnchor: string(service.localTrustAnchorPEM),
 			Addresses:   normalizedAddresses, Role: RolePrimary, Version: service.version, CreatedAt: now,
-			SigningKey: service.signingPublic,
+			SigningKey: service.signingPublic, PQSigningKey: service.pqSigningPublic,
 		}},
 	}
 	if stateDigest != "" {
