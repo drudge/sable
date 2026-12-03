@@ -20,6 +20,9 @@ answers, and are reused across compatible hot reloads. Serve-stale behavior and
 hit-rate-driven prefetch refresh popular answers without making a cache hit wait
 on an upstream query. Recursive answers pass through DNSSEC validation before
 they enter the cache, and UDP, TCP, DoT, DoH, and DoQ all use the same handler.
+The validator verifies RSASHA256, RSASHA512, ECDSA P-256 and P-384, and
+Ed25519. A zone whose DS records name only other algorithms or digest types,
+such as Ed448, or RSASHA1 under RFC 9905, is insecure rather than bogus.
 
 Default and conditional forwarding pools use round-robin selection with an
 overall query deadline divided across failover attempts. FWD records rotate
