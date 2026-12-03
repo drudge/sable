@@ -207,6 +207,10 @@ type manifest struct {
 	StatusKey   string    `json:"status_key"`
 	StateDigest string    `json:"state_digest,omitempty"`
 	Nodes       []member  `json:"nodes"`
+	// PQCertificates is set by the primary's "Upgrade to post-quantum
+	// certificates" action. Each node then adds ML-DSA certificates to its
+	// own generated cluster PKI. Releases before it ignore the field.
+	PQCertificates bool `json:"pq_certificates,omitempty"`
 	// RetiredStatusKeys are status keys replaced when a member was removed.
 	// They tell a removed node it is gone (410) and, for two minutes, still
 	// admit members that do not sign with their own key yet. They stay on
@@ -326,6 +330,11 @@ type Service struct {
 	// lastHeartbeatSentNano keeps back-to-back heartbeats from reusing the
 	// exact same SentAt instant on a coarse wall clock.
 	lastHeartbeatSentNano atomic.Int64
+	// pqUpgrader adds ML-DSA certificates to this node's cluster PKI once
+	// the primary turns them on, and pqUpgradeSkipped records that this
+	// node's certificate is not one it can upgrade. See pq_certificates.go.
+	pqUpgrader       PQCertificateUpgrader
+	pqUpgradeSkipped bool
 }
 
 func Open(options Options) (*Service, error) {

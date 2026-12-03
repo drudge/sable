@@ -53,6 +53,15 @@ the ML-DSA CA, so a node that hasn't learned the new anchor keeps verifying the
 ECDSA one. Either way the connection's key exchange is the X25519MLKEM768
 hybrid. ACME and imported certificates stay classical.
 
+A cluster made before ML-DSA certificates has the ECDSA chain only. Once every
+node runs a release with ML-DSA support, the primary's **Cluster** page offers
+**Upgrade to Post-Quantum** in the **Post-Quantum Certificates** card. Each node
+then adds the ML-DSA CA and certificate to its own Sable Private CA within a
+minute, without a restart, and the card shows each node's state. The ECDSA
+chain stays, so nothing changes for browsers. A node with an ACME or imported
+certificate is left as it is. Don't downgrade a node below this release once
+it is upgraded: older releases can't read the ML-DSA CA in its trust anchor.
+
 ## Create the primary
 
 1. Open **Cluster → Initialize Primary**.

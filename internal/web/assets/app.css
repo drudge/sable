@@ -2428,6 +2428,10 @@ html:has(> .auth-body) { background: var(--background); scrollbar-gutter: stable
 .cluster-details dl > div:first-child { border-top: 0; padding-top: 0; }
 .cluster-details dt { color: var(--muted-foreground); font-size: .68rem; }
 .cluster-details dd { min-width: 0; margin: 0; font-size: .75rem; font-weight: 600; overflow-wrap: anywhere; }
+.cluster-pq-summary { margin: 0 0 var(--space-4); color: var(--muted-foreground); font-size: .75rem; line-height: 1.45; }
+.cluster-pq-card dl > div { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); }
+.cluster-pq-card dt { color: var(--foreground); font-size: .75rem; font-weight: 600; overflow-wrap: anywhere; }
+.cluster-pq-note { display: block; margin-top: var(--space-3); color: var(--muted-foreground); font-size: .7rem; line-height: 1.45; }
 .cluster-dialog { width: min(calc(100% - 2rem), 34rem); padding: 0; }
 .cluster-dialog > .dialog-header { padding: var(--space-6) var(--space-6) var(--space-2); }
 .cluster-dialog > .dialog-footer, .cluster-dialog form > .dialog-footer { border-top: 1px solid var(--border); padding: var(--space-4) var(--space-6); }

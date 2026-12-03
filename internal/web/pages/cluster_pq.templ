@@ -1,0 +1,81 @@
+package pages
+
+import (
+	"strings"
+
+	"github.com/drudge/sable/internal/web/pages/components"
+)
+
+// ClusterPQView is the Cluster page's post-quantum certificates card.
+type ClusterPQView struct {
+	Enabled bool
+	// Outdated names the members on a release that can't read ML-DSA
+	// certificates yet.
+	Outdated []string
+	Nodes    []ClusterPQNodeView
+}
+
+type ClusterPQNodeView struct {
+	Name  string
+	State string
+}
+
+func clusterPQStateLabel(state string) string {
+	switch state {
+	case "mldsa":
+		return "ML-DSA + ECDSA"
+	case "public":
+		return "Public certificate"
+	}
+	return "ECDSA only"
+}
+
+func clusterPQStateTone(state string) components.BadgeTone {
+	if state == "mldsa" {
+		return components.BadgeSuccess
+	}
+	return components.BadgeNeutral
+}
+
+templ ClusterPQCard(view ClusterPQView, localRole string) {
+	@components.Card(components.CardProps{Class: "cluster-details cluster-pq-card"}) {
+		@components.CardHeader(components.CardHeaderProps{Title: "Post-Quantum Certificates"}) {
+			if view.Enabled {
+				@components.Badge(components.BadgeProps{Label: "On", Tone: components.BadgeSuccess})
+			} else {
+				@components.Badge(components.BadgeProps{Label: "Off"})
+			}
+		}
+		<p class="cluster-pq-summary">Nodes prove who they are to each other with ML‑DSA certificates, which a quantum computer can't forge. Browsers keep the certificate they use today.</p>
+		@components.FactList(components.FactListProps{}) {
+			for _, node := range view.Nodes {
+				@components.Fact(components.FactProps{Label: node.Name}) {
+					@components.Badge(components.BadgeProps{Label: clusterPQStateLabel(node.State), Tone: clusterPQStateTone(node.State)})
+				}
+			}
+		}
+		if !view.Enabled {
+			if localRole != "Primary" {
+				<small class="cluster-pq-note">Turn this on from the primary.</small>
+			} else if len(view.Outdated) > 0 {
+				<small class="cluster-pq-note">Update { strings.Join(view.Outdated, ", ") } to this release first.</small>
+				@components.Button(components.ButtonProps{Label: "Upgrade to Post-Quantum", Icon: "shield-check", Variant: components.ButtonOutline, Disabled: true})
+			} else {
+				<form hx-post="/ui/cluster/pq-certificates" hx-target="#cluster-content" hx-swap="outerHTML" hx-disable="find button[type='submit']" hx-confirm="Every node adds an ML-DSA certificate beside its current one. Browsers and phones see no change, and nothing restarts." data-confirm-title="Upgrade to post-quantum certificates?" data-confirm-action="Upgrade" data-confirm-tone="neutral">
+					@components.Button(components.ButtonProps{Label: "Upgrade to Post-Quantum", Icon: "shield-check", Variant: components.ButtonOutline, Type: "submit"})
+				</form>
+			}
+		} else if clusterPQHasState(view.Nodes, "classical") {
+			<small class="cluster-pq-note">A node on ECDSA only adds its ML-DSA certificate within a minute, unless its certificate came from another CA.</small>
+		}
+	}
+}
+
+func clusterPQHasState(nodes []ClusterPQNodeView, state string) bool {
+	for _, node := range nodes {
+		if node.State == state {
+			return true
+		}
+	}
+	return false
+}

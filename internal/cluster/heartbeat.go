@@ -81,6 +81,7 @@ type SyncConfiguration struct {
 	Members        []Member       `json:"members"`
 	UpdateCommand  *UpdateCommand `json:"update_command,omitempty"`
 	UpdateProtocol int            `json:"update_protocol,omitempty"`
+	PQCertificates bool           `json:"pq_certificates,omitempty"`
 	AlertProtocol  int            `json:"alert_protocol,omitempty"`
 	LookupProtocol int            `json:"lookup_protocol,omitempty"`
 	// ClientIdentities is a batch of the lead's client identities as a JSON
@@ -118,6 +119,7 @@ func (service *Service) StartMonitoring(ctx context.Context) {
 			gathering.Go(func() { service.gatherLocalLookups(monitorContext) })
 			gathering.Go(func() { service.gatherClientIdentities(monitorContext) })
 			gathering.Go(func() { service.probePeers(monitorContext) })
+			gathering.Go(func() { service.maintainPQCertificates(monitorContext) })
 			service.monitorPrimary(monitorContext)
 			gathering.Wait()
 		}()

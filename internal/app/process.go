@@ -639,6 +639,7 @@ func (process *process) startWeb(ctx context.Context) error {
 	if err := process.clusterService.SetUpdateController(process.updateManager, requestRestart); err != nil {
 		process.logger.Error("restore cluster update progress", "error", err)
 	}
+	process.clusterService.SetPQCertificateUpgrader(process.upgradePQClusterCertificates)
 	initial := process.initial
 	if err := webServer.Start(initial.Server.HTTPListen); err != nil {
 		return err
@@ -650,6 +651,22 @@ func (process *process) startWeb(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// upgradePQClusterCertificates adds ML-DSA certificates to this node's
+// generated cluster PKI and has the HTTPS listener serve them to peers that
+// ask. A node with an imported or ACME certificate is left as it is.
+func (process *process) upgradePQClusterCertificates(ctx context.Context) error {
+	current := process.current()
+	anchor := current.ClusterTrustAnchorPath(process.configurationDirectory)
+	if anchor == "" || current.EncryptedDNS.CertificateMode != "manual" || current.Server.HTTPSListen == "" {
+		return certificates.ErrNotGeneratedClusterPKI
+	}
+	certificate, privateKey := current.EncryptedDNSCertificatePaths(process.configurationDirectory)
+	if err := process.certificateManager.AddClusterPQ(ctx, anchor, certificate, privateKey); err != nil {
+		return err
+	}
+	return process.webServer.ReplaceCertificate(certificate, privateKey)
 }
 
 func (process *process) newWebServer() error {

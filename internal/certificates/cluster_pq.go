@@ -2,11 +2,13 @@ package certificates
 
 import (
 	"bytes"
+	"context"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -125,6 +127,13 @@ func (pq clusterPQ) commit(caKey *mldsa.PrivateKey, caDER []byte, nodeKey *mldsa
 	if err := writeAtomic(pq.caKeyFile, caKeyPEM, 0o600); err != nil {
 		return fmt.Errorf("write ML-DSA cluster CA private key: %w", err)
 	}
+	// The node certificate goes first and the trust anchor last. Peers ask
+	// for the ML-DSA certificate only once the anchor carries its CA, so an
+	// upgrade cut short leaves nothing that a peer would reach for, and the
+	// next attempt starts again from a classical anchor.
+	if err := commitKeyPair(pq.certificateFile, pq.keyFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: nodeDER}), nodeKeyPEM); err != nil {
+		return err
+	}
 	anchor, err := os.ReadFile(pq.caFile)
 	if err != nil {
 		return fmt.Errorf("read cluster CA certificate: %w", err)
@@ -136,5 +145,84 @@ func (pq clusterPQ) commit(caKey *mldsa.PrivateKey, caDER []byte, nodeKey *mldsa
 	if err := writeAtomic(pq.caFile, anchor, 0o600); err != nil {
 		return fmt.Errorf("write cluster CA certificate: %w", err)
 	}
-	return commitKeyPair(pq.certificateFile, pq.keyFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: nodeDER}), nodeKeyPEM)
+	return nil
+}
+
+// ErrNotGeneratedClusterPKI means a node's HTTPS certificate doesn't come
+// from a cluster CA that Sable generated and holds the key for, so Sable
+// can't add ML-DSA certificates beside it.
+var ErrNotGeneratedClusterPKI = errors.New("the HTTPS certificate is not from a Sable-generated cluster CA")
+
+// AddClusterPQ adds the ML-DSA half to a cluster PKI that GenerateClusterPKI
+// made before it made one itself: an ML-DSA CA appended to caFile, and an
+// ML-DSA node certificate beside certificateFile with the same names and
+// expiry. The classical CA and certificate stay as they are, so browsers and
+// older peers see no change. It does nothing when caFile already has an
+// ML-DSA CA.
+func (manager *Manager) AddClusterPQ(_ context.Context, caFile, certificateFile, privateKeyFile string) error {
+	directory := filepath.Dir(caFile)
+	if _, err := os.Stat(filepath.Join(directory, "cluster-ca-private-key.pem")); err != nil {
+		return ErrNotGeneratedClusterPKI
+	}
+	anchor, err := os.ReadFile(caFile)
+	if err != nil {
+		return fmt.Errorf("read cluster CA certificate: %w", err)
+	}
+	if ContainsMLDSA(anchor) {
+		return nil
+	}
+	leaf, err := readLeaf(certificateFile)
+	if err != nil {
+		return err
+	}
+	if !signedByAnchor(leaf, anchor) {
+		return ErrNotGeneratedClusterPKI
+	}
+	now := manager.now().UTC()
+	if !leaf.NotAfter.After(now) {
+		return errors.New("the cluster node certificate has expired; generate a new one first")
+	}
+	pqCertificateFile, pqKeyFile := PQCompanionPaths(certificateFile, privateKeyFile)
+	pq := clusterPQ{
+		caFile: caFile, caKeyFile: filepath.Join(directory, "cluster-ca-mldsa-private-key.pem"),
+		certificateFile: pqCertificateFile, keyFile: pqKeyFile,
+		nodeName: leaf.Subject.CommonName, dnsNames: leaf.DNSNames, ipAddresses: leaf.IPAddresses,
+		now: now, validFor: leaf.NotAfter.Sub(now),
+	}
+	if err := pq.write(); err != nil {
+		return err
+	}
+	manager.logger.Info("ML-DSA certificates added to the private cluster PKI", "node", leaf.Subject.CommonName, "node_expires", leaf.NotAfter)
+	return nil
+}
+
+func readLeaf(certificateFile string) (*x509.Certificate, error) {
+	contents, err := os.ReadFile(certificateFile)
+	if err != nil {
+		return nil, fmt.Errorf("read cluster node certificate: %w", err)
+	}
+	block, _ := pem.Decode(contents)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, errors.New("cluster node certificate is not PEM encoded")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse cluster node certificate: %w", err)
+	}
+	return leaf, nil
+}
+
+func signedByAnchor(leaf *x509.Certificate, anchor []byte) bool {
+	for rest := anchor; len(rest) > 0; {
+		block, remaining := pem.Decode(rest)
+		if block == nil {
+			return false
+		}
+		rest = remaining
+		ca, err := x509.ParseCertificate(block.Bytes)
+		if err == nil && ca.IsCA && leaf.CheckSignatureFrom(ca) == nil {
+			return true
+		}
+	}
+	return false
 }
