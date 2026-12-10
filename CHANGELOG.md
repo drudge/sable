@@ -146,7 +146,10 @@ it out to a cluster, because a node on this release can't simply go back to
 
 ### Under the hood
 
-- Updated quic-go (0.66.0) and the SQLite driver (1.64.0).
+- Built with Go 1.27.5 and golang.org/x/net 0.64.0 for the HTTP/2, net/http,
+  mime/multipart and encoding/json security fixes (GO-2026-7037, GO-2026-7038,
+  GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052). Also updates
+  quic-go (0.66.0) and the SQLite driver (1.64.0).
 
 ## [1.10.0-beta.4] - 2026-12-10
 
