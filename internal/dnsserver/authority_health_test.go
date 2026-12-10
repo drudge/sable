@@ -29,7 +29,7 @@ func TestIterativeResolverPassesOverASilentServerQuickly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	servers := []string{"192.0.2.10:53", "192.0.2.11:53", "192.0.2.12:53"}
-	if _, err := handler.exchangeIterative(ctx, iterativeQuery("www.example.com.", dns.TypeA), servers, runtime, &iterativeBudget{remaining: maximumIterativeQueries}); err == nil {
+	if _, err := handler.exchangeIterative(ctx, iterativeQuery("www.example.com.", dns.TypeA), servers, "", runtime, &iterativeBudget{remaining: maximumIterativeQueries}); err == nil {
 		t.Fatal("every server failed, but the exchange succeeded")
 	}
 	if len(attempts) != 4 {
