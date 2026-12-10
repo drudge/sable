@@ -526,7 +526,7 @@ func (walk *iterativeWalk) answer(ctx context.Context, question dns.Question) (*
 // ask sends a question to the closest servers and keeps only the records
 // they speak for.
 func (walk *iterativeWalk) ask(ctx context.Context, name string, recordType uint16) (*dns.Msg, error) {
-	response, err := walk.handler.exchangeIterative(ctx, iterativeQuery(name, recordType), walk.servers, walk.runtime, walk.budget)
+	response, err := walk.handler.exchangeIterative(ctx, iterativeQuery(name, recordType), walk.servers, walk.closestZone, walk.runtime, walk.budget)
 	if err != nil {
 		return nil, err
 	}
@@ -730,6 +730,7 @@ func (handler *Handler) exchangeIterative(
 	ctx context.Context,
 	request *dns.Msg,
 	servers []string,
+	zone string,
 	runtime *Runtime,
 	budget *iterativeBudget,
 ) (*dns.Msg, error) {
@@ -738,22 +739,25 @@ func (handler *Handler) exchangeIterative(
 	}
 	call, sender := budget.join(request, servers)
 	if call == nil {
-		return handler.exchangeAuthorities(ctx, request, servers, runtime, budget)
+		return handler.exchangeAuthorities(ctx, request, servers, zone, runtime, budget)
 	}
 	if !sender {
 		return call.wait(ctx)
 	}
-	response, err := handler.exchangeAuthorities(ctx, request, servers, runtime, budget)
+	response, err := handler.exchangeAuthorities(ctx, request, servers, zone, runtime, budget)
 	budget.settle(call, response, err)
 	return response, err
 }
 
-// exchangeAuthorities asks a zone's servers a question, one after another
-// until one answers.
+// exchangeAuthorities asks zone's servers a question, one after another
+// until one answers or refers the question down from zone. A server that
+// does neither is lame for zone, and the next is asked; when every server is,
+// the last lame reply is returned for the walk to report.
 func (handler *Handler) exchangeAuthorities(
 	ctx context.Context,
 	request *dns.Msg,
 	servers []string,
+	zone string,
 	runtime *Runtime,
 	budget *iterativeBudget,
 ) (*dns.Msg, error) {
@@ -762,6 +766,7 @@ func (handler *Handler) exchangeAuthorities(
 	// unreachable from here does not cost every lookup its share of the time.
 	ordered := handler.authorityHealth.order(forwardersOf(servers), start)
 	var failures []error
+	var lame *dns.Msg
 	for offset, server := range ordered {
 		// Out of time, no server gets a real turn, so none is tried or counted.
 		if err := ctx.Err(); err != nil {
@@ -797,9 +802,37 @@ func (handler *Handler) exchangeAuthorities(
 			failures = append(failures, fmt.Errorf("%s returned %s", server, dns.RcodeToString[response.Rcode]))
 			continue
 		}
+		if lameFor(response, zone) {
+			lame = response
+			continue
+		}
 		return response, nil
 	}
+	if lame != nil {
+		return lame, nil
+	}
 	return nil, fmt.Errorf("all authoritative servers failed: %w", errors.Join(failures...))
+}
+
+// lameFor reports whether a reply from one of zone's servers neither answers
+// the question nor refers it to a zone below. Such a server is lame for zone:
+// it holds the parent but not the zone itself, or a stale copy, and answers
+// with a referral back to zone or above it. Names under Azure's
+// privatelink.msidentity.com and some GSLB zones get such replies now and
+// then while a retry works (sable#724). BIND and Unbound pass over a lame
+// server as they would one that failed, and so does this.
+func lameFor(response *dns.Msg, zone string) bool {
+	if iterativeTerminal(response) || len(response.Question) != 1 {
+		return false
+	}
+	name := response.Question[0].Name
+	for _, record := range response.Ns {
+		owner := record.Header().Name
+		if record.Header().Rrtype == dns.TypeNS && inZone(name, owner) && inZone(owner, zone) && !inZone(zone, owner) {
+			return false
+		}
+	}
+	return true
 }
 
 func referralFrom(response *dns.Msg, queryName string) (string, []string, bool) {

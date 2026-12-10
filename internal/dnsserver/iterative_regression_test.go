@@ -78,7 +78,7 @@ func TestIterativeFailoverPreservesQueryBudget(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtime.timeout)
 	defer cancel()
-	response, err := handler.exchangeIterative(ctx, iterativeQuery("www.example.com.", dns.TypeA), []string{"192.0.2.1:53", "192.0.2.2:53"}, runtime, &iterativeBudget{remaining: maximumIterativeQueries})
+	response, err := handler.exchangeIterative(ctx, iterativeQuery("www.example.com.", dns.TypeA), []string{"192.0.2.1:53", "192.0.2.2:53"}, "", runtime, &iterativeBudget{remaining: maximumIterativeQueries})
 	if err != nil || !healthyTried {
 		t.Fatalf("healthy server tried=%t; resolution error=%v", healthyTried, err)
 	}
@@ -209,7 +209,8 @@ func TestIterativeResolverRefusesAReferralUpward(t *testing.T) {
 		// before the referral is read and the walk finds nothing to follow.
 		{"above the zone", "com.", "neither an answer nor a referral"},
 		// A lame server that answers with its own apex NS refers sideways
-		// to the zone it already is; the walk must stop rather than loop.
+		// to the zone it already is. With no other server to ask, the walk
+		// must stop rather than loop.
 		{"to the zone itself", "fye.com.", "referred www.fye.com. upward to fye.com."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -241,6 +242,74 @@ func TestIterativeResolverRefusesAReferralUpward(t *testing.T) {
 			}
 			if zone, servers, found := runtime.delegations.get("www.example.com", time.Now()); found && zone == "com" {
 				t.Fatalf("com delegation was taken from fye.com's servers: %v", servers)
+			}
+		})
+	}
+}
+
+// Some of a zone's servers can be lame for it: they hold the parent zone, or
+// none, and answer with a referral back to the zone or above it. Azure's
+// privatelink.msidentity.com, behind login.microsoftonline.com, has such a
+// server, and the lookup failed whenever it was asked first (sable#724). A
+// lame reply is passed over for the zone's other servers, as BIND and Unbound
+// do.
+func TestIterativeResolverAsksPastALameServer(t *testing.T) {
+	t.Parallel()
+	const lame, good = "192.0.2.2:53", "192.0.2.3:53"
+	for _, test := range []struct {
+		name, referTo string
+	}{
+		{"to the zone itself", "privatelink.msidentity.com."},
+		{"above the zone", "msidentity.com."},
+		{"to the root", "."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			runtime := recursiveTestRuntime(t)
+			runtime.delegations.set("microsoftonline.com", []string{"192.0.2.4:53"}, 300, time.Now())
+			runtime.delegations.set("privatelink.msidentity.com", []string{lame, good}, 300, time.Now())
+			handler := NewHandler(runtime)
+			defer handler.Close()
+			var lameAsked atomic.Int32
+			handler.upstreamExchange = func(_ context.Context, request *dns.Msg, endpoint string, _ time.Duration) (*dns.Msg, error) {
+				question := request.Question[0]
+				switch {
+				case endpoint == "udp://192.0.2.4:53" && question.Name == "login.microsoftonline.com.":
+					response := new(dns.Msg)
+					response.SetReply(request)
+					response.Authoritative = true
+					response.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: question.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: "ak.privatelink.msidentity.com."}}
+					return response, nil
+				case endpoint == "udp://"+lame && dns.IsSubDomain("privatelink.msidentity.com.", question.Name):
+					lameAsked.Add(1)
+					return referralResponse(request, test.referTo, "ns1.msidentity.com.", "192.0.2.2"), nil
+				case endpoint == "udp://"+good && question.Name == "ak.privatelink.msidentity.com." && question.Qtype == dns.TypeA:
+					return addressResponse(request, "192.0.2.44"), nil
+				case endpoint == "udp://"+good && dns.IsSubDomain("privatelink.msidentity.com.", question.Name):
+					return noDataResponse(request, "privatelink.msidentity.com."), nil
+				}
+				return nil, fmt.Errorf("unexpected iterative query %s/%s to %s", question.Name, dns.TypeToString[question.Qtype], endpoint)
+			}
+			// Servers are taken in turn from a counter every query moves on,
+			// so shifting it by one between lookups puts the lame server first
+			// for one of them.
+			for lookup := range 2 {
+				handler.upstreamIndex.Add(uint64(lookup))
+				request := new(dns.Msg)
+				request.SetQuestion("login.microsoftonline.com.", dns.TypeA)
+				response, err := handler.resolveNetworkWithinTimeout(request, runtime, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(response.Answer) != 2 || response.Answer[1].Header().Rrtype != dns.TypeA {
+					t.Fatalf("answer = %v, want the CNAME and its A record", response.Answer)
+				}
+			}
+			if lameAsked.Load() == 0 {
+				t.Fatal("the lame server was never asked, so passing over it went untested")
+			}
+			if zone, servers, _ := runtime.delegations.get("ak.privatelink.msidentity.com", time.Now()); zone != "privatelink.msidentity.com" || !slices.Equal(servers, []string{lame, good}) {
+				t.Fatalf("delegation = %s %v, want privatelink.msidentity.com's own servers kept", zone, servers)
 			}
 		})
 	}
