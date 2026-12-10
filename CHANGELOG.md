@@ -8,6 +8,146 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.10.0] - 2026-12-10
+
+Sable 1.10.0 hardens clusters, DNSSEC and sign-in, and gets cluster traffic
+and passkeys ready for quantum computers. Read **Upgrading** before you roll
+it out to a cluster, because a node on this release can't simply go back to
+1.9.1.
+
+### Upgrading from 1.9.1
+
+- **Rolling a node back means rejoining it.** This release seals each node's
+  cluster files with its own key. A node downgraded to 1.9.1 or earlier
+  can't read them and has to join the cluster again.
+- **Back up `security.secret_key_file` with the data directory.** Restoring
+  a node now needs that file too, or the node can't open its cluster files
+  and has to rejoin.
+- **Upgrade every member before you remove one.** Removing a member now
+  replaces the cluster's shared key. A member still on 1.9.1 or earlier
+  can't prove who it is after that and has to rejoin.
+- **After you upgrade to post-quantum certificates, keep every node on
+  1.10.0 or later.** Older releases can't read the new certificate
+  authority.
+- **Only the primary signs DNSSEC zones now.** Replicas serve the primary's
+  signatures. Start key rollovers and DS confirmations on the primary.
+- **Zones signed only with RSASHA1 now resolve as insecure.** They still
+  answer, but without the authenticated-data flag. (RFC 9905)
+- **The DNS client needs `zones.read`.** Every built-in role has it. A
+  custom role without it loses the page.
+- **Restarting after a restore needs `backup.restore`.** `backup.create` was
+  enough before.
+
+### Ready for quantum computers
+
+- **Nodes sign to each other with ML-DSA as well as Ed25519.** Forging a
+  node's messages now takes breaking both, and there's no new key file to
+  back up.
+- **Cluster traffic can use ML-DSA certificates.** New clusters get one from
+  Sable Private CA beside the ECDSA certificate, which browsers and phones
+  keep using. On an existing cluster, once every node runs 1.10.0,
+  **Upgrade to Post-Quantum** on the primary's Cluster page adds them within
+  a minute, with no restart. Nodes using ACME or imported certificates are
+  left as they are.
+- **New passkeys can use ML-DSA.** Authenticators that don't support it pick
+  ECDSA as before, and existing passkeys keep working.
+
+### One set of DNSSEC keys per cluster
+
+- **Every node publishes the primary's keys.** Each node used to make its
+  own, so replicas served keys the parent's DS didn't name and validating
+  resolvers rejected their answers. Key state now replicates, and a promoted
+  replica keeps signing with the same keys.
+- **Replicas warn when the primary's signatures go stale.** The alert comes
+  36 hours before they expire and again once they have, even while the
+  primary is down.
+- **Only the primary transfers secondary zones.** Replicas serve the copy it
+  sends them.
+
+### Cluster nodes prove who they are
+
+- **Each node signs with its own key.** Once a member's key is on file,
+  nothing else can speak for it, and a removed node can no longer sign as
+  another member or claim to lead.
+- **Cluster files on disk are sealed.** They hold every replicated secret
+  and used to be stored in the clear.
+- **Devices replicate.** Replicas kept their own device list, so per-device
+  rule sets didn't follow the primary.
+
+### DNSSEC answers you can trust
+
+- **Validation refuses forged denials.** Records replayed from another zone,
+  a parent's delegation or an opt-out chain could make a signed name look
+  missing or unsigned. (RFC 5155)
+- **Validation work is capped** against KeyTrap (CVE-2023-50387) and costly
+  NSEC3 chains.
+- **Zones signed with algorithms Sable can't check resolve instead of
+  failing.** Ed448 zones, and zones signed with any other algorithm Sable
+  can't verify, returned SERVFAIL. They now answer as insecure. (RFC 6840)
+- **Signed zones answer wildcards and aliases correctly.** Wildcards stop at
+  names that exist, "no such type" answers through a wildcard or a CNAME
+  chain carry their proof, and answers echo the query's EDNS. (RFC 4592)
+- **Signed secondaries keep valid signatures.** Zone transfers no longer
+  reflow record text.
+
+### Recursive lookups
+
+- **Sites behind a misconfigured name server resolve.** When one of a
+  zone's servers answered with a referral back up the tree instead of an
+  answer, lookups failed outright. Sable now asks the zone's other servers,
+  which fixes Microsoft 365 and Azure sign-in.
+- **Wildcard CNAMEs pass DNSSEC validation.** Following a CNAME that came
+  from a signed wildcard dropped its proof, so the lookup returned SERVFAIL.
+  (RFC 4035)
+
+### Sign-in and access
+
+- **Disabled accounts can't sign in**, confirm a password or pick up an SSO
+  link.
+- **SSO links stay with their provider.** A link only accepts the issuer it
+  was made under. The wizard asks before moving links to a new issuer, with
+  the box clear. See the [SSO guide](https://github.com/drudge/sable/blob/main/docs/guides/sso.md#move-to-a-new-issuer).
+- **Lockouts can't be flooded away.** Made-up usernames no longer lock out
+  everyone or free someone who is locked out.
+- **Zone-scoped MCP tokens only see zones they can read**, including through
+  aliases and secondary forwarder zones.
+- **The abuse.ch key only goes to abuse.ch.** Other block list URLs can't
+  use its placeholder.
+- **Outbound requests stay where they belong.** Sable never calls
+  link-local or cloud metadata addresses, drops credentials on redirects to
+  another host, and refuses HTTPS to HTTP redirects.
+
+### Backup and restore
+
+- **Your backup passphrase never touches the disk.**
+- **A restore that crashes the node is dropped after two tries** instead of
+  restarting forever.
+- **A restore puts back exactly what the backup holds.** Node keys,
+  certificates and a cluster certificate authority from before the restore
+  no longer linger, and replicas follow the restored primary.
+
+### Fixes
+
+- Turning passkeys on or off was always refused with a restart message.
+- DoQ answers were cut to 512 bytes when the query had no EDNS.
+- One alert a destination always refused held back every alert behind it.
+- Nodes sharing a PostgreSQL database overwrote each other's lifetime query
+  totals. They now add up.
+- Hourly and daily query totals could slip back, or return after retention
+  pruned them.
+- On SQLite, log pruning and API token use could hold up DHCP lease saves.
+- Turning SSO off and on dropped saved provider settings.
+- A DHCP release counts only from the address it releases (RFC 2131), and
+  offers into a full pool are much faster.
+- Visiting a company's website no longer makes a laptop look like that
+  company's hardware.
+- On iPhone, the Runtime Log title stays on one line. On a folded Duo, the
+  status rail no longer covers search and close buttons.
+
+### Under the hood
+
+- Updated quic-go (0.66.0) and the SQLite driver (1.64.0).
+
 ## [1.10.0-beta.4] - 2026-12-10
 
 ### Fixes
