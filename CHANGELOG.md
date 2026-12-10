@@ -8,6 +8,19 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.10.0-beta.4] - 2026-12-10
+
+### Fixes
+
+- **Sites behind a misconfigured name server resolve again.** When one of a
+  zone's servers answered with a referral back up the tree instead of an
+  answer, recursive lookups failed outright. Sable now asks the zone's other
+  servers, which fixes Microsoft 365 and Azure sign-in.
+- **Wildcard CNAMEs no longer fail DNSSEC validation in recursive mode.**
+  Following a CNAME that came from a signed wildcard dropped the proof that
+  goes with it, so the lookup returned SERVFAIL. Sable now keeps that proof
+  with the answer. (RFC 4035)
+
 ## [1.10.0-beta.3] - 2026-12-03
 
 Sable 1.10.0-beta.3 gets clusters and sign-in ready for quantum computers,
