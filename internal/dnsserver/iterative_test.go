@@ -228,7 +228,7 @@ func TestIterativeResolverAsksServersThatJustFailedLast(t *testing.T) {
 		asked = nil
 		budget := &iterativeBudget{remaining: maximumIterativeQueries}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if _, err := handler.exchangeIterative(ctx, iterativeQuery("www.example.com.", dns.TypeA), servers, runtime, budget); err != nil {
+		if _, err := handler.exchangeIterative(ctx, iterativeQuery("www.example.com.", dns.TypeA), servers, "", runtime, budget); err != nil {
 			t.Fatal(err)
 		}
 		cancel()
@@ -778,7 +778,7 @@ func TestParallelLookupAsksASharedQuestionOnce(t *testing.T) {
 	servers := []string{"192.0.2.1:53"}
 	responses := make(chan *dns.Msg, 2)
 	exchange := func() {
-		response, err := handler.exchangeIterative(context.Background(), iterativeQuery("dns-host.net.", dns.TypeNS), servers, runtime, budget)
+		response, err := handler.exchangeIterative(context.Background(), iterativeQuery("dns-host.net.", dns.TypeNS), servers, "", runtime, budget)
 		if err != nil {
 			t.Error(err)
 		}
