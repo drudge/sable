@@ -492,12 +492,14 @@ func (walk *iterativeWalk) answer(ctx context.Context, question dns.Question) (*
 			// next links of the chain, as Amazon Route 53 does within its own
 			// zone, but the target is looked up next and brings them itself,
 			// so keeping them here would list them twice.
-			cnameChain = append(cnameChain, aliasRecords(response, current.Name)...)
+			alias := aliasRecords(response, current.Name)
+			cnameChain = append(cnameChain, alias...)
 			targetResponse, resolveErr := walk.handler.resolveIterativeQuestion(ctx, dns.Question{Name: target, Qtype: current.Qtype, Qclass: current.Qclass}, walk.runtime, walk.budget, walk.depth+1)
 			if resolveErr != nil {
 				return nil, resolveErr
 			}
 			targetResponse.Answer = append(cnameChain, targetResponse.Answer...)
+			targetResponse.Ns = mergeRecords(wildcardProof(response, alias), targetResponse.Ns)
 			return targetResponse, nil
 		}
 		if iterativeTerminal(response) {
@@ -647,6 +649,53 @@ func aliasRecords(response *dns.Msg, name string) []dns.RR {
 		}
 	}
 	return records
+}
+
+// wildcardProof returns the NSEC and NSEC3 records, with their RRSIGs, from a
+// response whose alias a wildcard synthesized. A validator accepts a wildcard
+// answer only beside the proof that no closer name exists (RFC 4035 section
+// 5.3.4, RFC 5155 section 8.8), and that proof comes in the alias's own
+// response, not the target's. Qualtrics' *.siteintercept.qualtrics.com CNAME
+// into qprod2.net was called bogus because the chase dropped it.
+func wildcardProof(response *dns.Msg, alias []dns.RR) []dns.RR {
+	if !slices.ContainsFunc(alias, expandedFromWildcard) {
+		return nil
+	}
+	var proof []dns.RR
+	for _, record := range response.Ns {
+		switch current := record.(type) {
+		case *dns.NSEC, *dns.NSEC3:
+			proof = append(proof, record)
+		case *dns.RRSIG:
+			if current.TypeCovered == dns.TypeNSEC || current.TypeCovered == dns.TypeNSEC3 {
+				proof = append(proof, record)
+			}
+		}
+	}
+	return proof
+}
+
+// expandedFromWildcard reports an RRSIG whose labels field is shorter than its
+// owner, which marks the RRset it signs as a wildcard expansion.
+func expandedFromWildcard(record dns.RR) bool {
+	signature, ok := record.(*dns.RRSIG)
+	return ok && int(signature.Labels) < dns.CountLabel(signature.Hdr.Name)
+}
+
+// mergeRecords returns first followed by the records of second it doesn't
+// already hold. An alias and its target in one zone can share an NSEC3, and a
+// record listed twice would make its RRset fail signature verification.
+func mergeRecords(first, second []dns.RR) []dns.RR {
+	if len(first) == 0 {
+		return second
+	}
+	merged := slices.Clone(first)
+	for _, record := range second {
+		if !slices.ContainsFunc(merged, func(kept dns.RR) bool { return dns.IsDuplicate(kept, record) }) {
+			merged = append(merged, record)
+		}
+	}
+	return merged
 }
 
 // apexAt reports an answer that gives name's own NS records, making it a

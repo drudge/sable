@@ -906,3 +906,24 @@ func TestIterativeResolverDropsRecordsOutsideTheZone(t *testing.T) {
 		t.Fatalf("NXDOMAIN = %v, %v; want it without the SOA for in-addr.arpa", response, err)
 	}
 }
+
+// An alias and its target in one zone can carry the same NSEC3. Listing it
+// twice would make its RRset fail signature verification.
+func TestMergeRecordsDropsDuplicates(t *testing.T) {
+	t.Parallel()
+	proof := func() dns.RR {
+		return &dns.NSEC3{
+			Hdr:  dns.RR_Header{Name: "0000.example.com.", Rrtype: dns.TypeNSEC3, Class: dns.ClassINET, Ttl: 300},
+			Hash: dns.SHA1, HashLength: 20, NextDomain: "VVVV", TypeBitMap: []uint16{dns.TypeA},
+		}
+	}
+	soa := &dns.SOA{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 300}, Ns: "ns.example.com.", Mbox: "hostmaster.example.com."}
+	merged := mergeRecords([]dns.RR{proof()}, []dns.RR{proof(), soa})
+	if len(merged) != 2 || merged[1] != soa {
+		t.Fatalf("merged = %v, want the proof once and the SOA", merged)
+	}
+	second := []dns.RR{soa}
+	if got := mergeRecords(nil, second); len(got) != 1 || got[0] != soa {
+		t.Fatalf("merge with no first records = %v", got)
+	}
+}

@@ -132,6 +132,80 @@ func TestIterativeDNSSECValidatesWithCachedChildDelegations(t *testing.T) {
 	}
 }
 
+// Qualtrics answers zn...-urbanoutfitters.siteintercept.qualtrics.com from a
+// wildcard CNAME into qprod2.net, with the NSEC3 that proves no closer name
+// exists. Chasing the CNAME kept the alias but dropped that proof, so the
+// validator called every such answer bogus (sable#723). A proof that doesn't
+// cover the name must still fail.
+func TestIterativeDNSSECKeepsTheWildcardProofWhenChasingACNAME(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	root := newValidatorTestKey(t, ".")
+	parent := newValidatorTestKey(t, "demo.")
+	child := newValidatorTestKey(t, "secure.demo.")
+	const name = "tenant.secure.demo."
+	nextCloser := dns.HashName(name, dns.SHA1, 0, "")
+	alias := func(proofCovers bool) *dns.Msg {
+		record := &dns.CNAME{Hdr: dns.RR_Header{Name: "*.secure.demo.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: "edge.demo."}
+		signature := signValidatorRRSet(t, now, child, []dns.RR{record})
+		record.Hdr.Name, signature.Hdr.Name = name, name
+		// The interval runs past the next closer name's hash, or stops just
+		// short of it.
+		next := strings.Repeat("V", 32)
+		if !proofCovers {
+			next = nextCloser[:31] + string(nextCloser[31]-1)
+		}
+		proof := &dns.NSEC3{
+			Hdr:  dns.RR_Header{Name: strings.Repeat("0", 32) + ".secure.demo.", Rrtype: dns.TypeNSEC3, Class: dns.ClassINET, Ttl: 300},
+			Hash: dns.SHA1, HashLength: 20, NextDomain: next, TypeBitMap: []uint16{dns.TypeA, dns.TypeRRSIG},
+		}
+		response := new(dns.Msg)
+		response.SetQuestion(name, dns.TypeA)
+		response.SetReply(response)
+		response.Authoritative = true
+		response.Answer = []dns.RR{record, signature}
+		response.Ns = []dns.RR{proof, signValidatorRRSet(t, now, child, []dns.RR{proof})}
+		return response
+	}
+	for _, test := range []struct {
+		name        string
+		proofCovers bool
+		want        validationState
+	}{
+		{name: "proof covers the next closer name", proofCovers: true, want: validationSecure},
+		{name: "proof stops short of it", proofCovers: false, want: validationBogus},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			runtime := recursiveTestRuntime(t)
+			runtime.dnssec = validatorWithAnchor(t, root, now)
+			runtime.delegations.set("demo", []string{"192.0.2.2:53"}, 300, time.Now())
+			runtime.delegations.set("secure.demo", []string{"192.0.2.3:53"}, 300, time.Now())
+			responses := validatorChainQueries(t, now, root, parent, child)
+			responses[validatorQueryKey(name, dns.TypeA)] = alias(test.proofCovers)
+			responses[validatorQueryKey("edge.demo.", dns.TypeA)] = validatorSignedResponse(t, now, parent, "edge.demo.", dns.TypeA, "192.0.2.44")
+			handler := NewHandler(runtime)
+			handler.upstreamExchange = func(_ context.Context, request *dns.Msg, _ string, _ time.Duration) (*dns.Msg, error) {
+				question := request.Question[0]
+				response := responses[validatorQueryKey(question.Name, question.Qtype)]
+				if response == nil {
+					return nil, fmt.Errorf("unexpected query %v", question)
+				}
+				return response.Copy(), nil
+			}
+			request := new(dns.Msg)
+			request.SetQuestion(name, dns.TypeA)
+			response, state, err := handler.resolveUpstreamWithinTimeout(request, runtime, nil)
+			if state != test.want {
+				t.Fatalf("state = %v (error %v), want %v", state, err, test.want)
+			}
+			if test.want == validationSecure && (len(response.Answer) != 4 || response.Answer[2].String() != "edge.demo.\t300\tIN\tA\t192.0.2.44") {
+				t.Fatalf("answer = %v", response.Answer)
+			}
+		})
+	}
+}
+
 // fye.com's servers answer www.fye.com with a CNAME to shops.myshopify.com
 // and an A record for shops.myshopify.com that points at a parking page.
 // They have no say over myshopify.com, so that A record is dropped and the
