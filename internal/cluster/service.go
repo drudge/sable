@@ -295,6 +295,14 @@ type Service struct {
 	lookupReport    lookupReporter
 	lookupPrimaryID string
 	reportedLookups map[string]reportedLookups
+	// localForwarders reads this node's forwarder stats while it is a replica,
+	// and forwarderReport keeps them for the heartbeat. forwarderPrimaryID
+	// names the primary that advertised it takes them, and reportedForwarders
+	// is what each replica last sent, kept while this node leads.
+	localForwarders    LocalForwarders
+	forwarderReport    forwarderReporter
+	forwarderPrimaryID string
+	reportedForwarders map[string]reportedForwarders
 	// clientIdentities reads and records address-to-hardware sightings.
 	// identityShare is what the lead gathered to hand replicas, and
 	// identityRecording keeps a replica writing one handed batch at a time.
@@ -395,7 +403,7 @@ func Open(options Options) (*Service, error) {
 		version:             options.Version, startedAt: options.StartedAt,
 		telemetry: make(map[string]nodeTelemetry), httpClient: baseHTTPClient,
 		baseHTTPClient: baseHTTPClient, memberClients: make(map[string]*http.Client), replicator: options.Replicator,
-		logger: options.Logger, reportedAlerts: make(map[string]reportedAlerts), reportedLookups: make(map[string]reportedLookups),
+		logger: options.Logger, reportedAlerts: make(map[string]reportedAlerts), reportedLookups: make(map[string]reportedLookups), reportedForwarders: make(map[string]reportedForwarders),
 		primaryClaims: make(map[string]primaryClaim), probeNow: make(chan struct{}, 1), replays: make(replayGuard), clockRefused: make(map[string]clockRefusal),
 	}
 	if service.nodeName == "" {
@@ -661,6 +669,7 @@ func (service *Service) promote(nodeID string) error {
 	clear(service.telemetry)
 	clear(service.reportedAlerts)
 	clear(service.reportedLookups)
+	clear(service.reportedForwarders)
 	clear(service.primaryClaims)
 	return nil
 }
@@ -714,6 +723,7 @@ func (service *Service) Remove(_ context.Context, nodeID string) error {
 	delete(service.telemetry, nodeID)
 	delete(service.reportedAlerts, nodeID)
 	delete(service.reportedLookups, nodeID)
+	delete(service.reportedForwarders, nodeID)
 	service.identityShare.forget(nodeID)
 	return nil
 }
@@ -794,6 +804,7 @@ func (service *Service) clearLocalMembership() error {
 	clear(service.telemetry)
 	clear(service.reportedAlerts)
 	clear(service.reportedLookups)
+	clear(service.reportedForwarders)
 	return nil
 }
 
@@ -966,6 +977,7 @@ func writeClusterJSON(directory, name string, value any) error {
 		return fmt.Errorf("sync temporary cluster manifest: %w", err)
 	}
 	if err := temporary.Close(); err != nil {
+		temporary.Close()
 		return fmt.Errorf("close temporary cluster manifest: %w", err)
 	}
 	if err := os.Rename(temporaryPath, filepath.Join(directory, name)); err != nil {
