@@ -519,6 +519,10 @@ type ClusterNodeDrawerView struct {
 	// only the primary hears what each replica reports.
 	ProblemsKnown bool
 	Problems []ClusterNodeProblemView
+	// ForwardersKnown is false when this node cannot see the node's forwarder
+	// stats: only the primary hears what each replica reports.
+	ForwardersKnown bool
+	Forwarders     []ForwarderStatView
 }
 
 // ClusterNodeProblemView is one open problem a node reported about itself.
@@ -569,6 +573,33 @@ templ ClusterNodeDetails(view ClusterNodeDrawerView) {
 				</div>
 			} else {
 				<p class="cluster-node-note">{ clusterNodeProblemsNote(view) }</p>
+			}
+		</section>
+		<section class="query-detail-answer cluster-node-forwarders" aria-labelledby="cluster-node-forwarders">
+			<h3 id="cluster-node-forwarders">DNS forwarders</h3>
+			if len(view.Forwarders) > 0 {
+				<div class="cluster-node-forwarder-list">
+					for _, forwarder := range view.Forwarders {
+						<div class="cluster-node-forwarder-row">
+							<div class="cluster-node-forwarder-head">
+								<code>{ forwarder.Forwarder }</code>
+								@forwarderStatusBadge(forwarder)
+							</div>
+							<small class="cluster-node-forwarder-kind">{ forwarderKind(forwarder.Forwarder) }{ ifThen(forwarder.Route != "", " · for "+forwarder.Route, "") }</small>
+							<div class="cluster-node-forwarder-metrics">
+								<div class="cluster-node-forwarder-metric"><span>Answered</span><b>{ ifThen(forwarder.Status == "idle", "—", formatNumber(forwarder.Answered)) }</b></div>
+								<div class="cluster-node-forwarder-metric"><span>Median</span><b>{ ifThen(forwarder.Median == "", "—", forwarder.Median) }</b></div>
+								<div class="cluster-node-forwarder-metric"><span>95th pct</span><b>{ ifThen(forwarder.P95 == "", "—", forwarder.P95) }</b></div>
+								<div class="cluster-node-forwarder-metric" title={ forwarderFailureDetail(forwarder) }><span>Failed</span><b>{ ifThen(forwarder.Timeouts+forwarder.Errors == 0, "—", formatNumber(forwarder.Timeouts+forwarder.Errors)) }</b></div>
+							</div>
+							if forwarder.LastError != "" && (forwarder.Status == "failing" || forwarder.Status == "cooling") {
+								<p class="cluster-node-forwarder-error">{ forwarder.LastError }</p>
+							}
+						</div>
+					}
+				</div>
+			} else {
+				<p class="cluster-node-note">{ clusterNodeForwardersNote(view) }</p>
 			}
 		</section>
 		@components.FactList(components.FactListProps{Class: "query-detail-grid"}) {
@@ -744,5 +775,20 @@ func clusterNodeProblemsNote(view ClusterNodeDrawerView) string {
 		return "This node hasn't reported in lately, so its problems are unknown."
 	default:
 		return "No open problems."
+	}
+}
+
+func clusterNodeForwardersNote(view ClusterNodeDrawerView) string {
+	switch {
+	case !view.ForwardersKnown && view.Node.Local:
+		return "Forwarder stats are unavailable on this node."
+	case !view.ForwardersKnown && view.LocalRole != "Primary":
+		return "Only the primary hears about other nodes' forwarder stats. Check them there."
+	case !view.ForwardersKnown && view.Node.State != "online":
+		return "This node hasn't reported in lately, so its forwarder stats are unknown."
+	case !view.ForwardersKnown:
+		return "This node hasn't reported forwarder stats yet."
+	default:
+		return "No forwarders configured on this node."
 	}
 }
