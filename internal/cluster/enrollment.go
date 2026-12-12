@@ -110,6 +110,9 @@ type JoinConfiguration struct {
 	// LookupProtocol is set only on synchronization, by a primary that takes
 	// replicas' lookups in their heartbeats.
 	LookupProtocol int `json:"lookup_protocol,omitempty"`
+	// ForwarderProtocol is set only on synchronization, by a primary that
+	// takes replicas' forwarder summaries in their heartbeats.
+	ForwarderProtocol int `json:"forwarder_protocol,omitempty"`
 	// ClientIdentities is set only on synchronization, by a primary handing a
 	// replica its client identities.
 	ClientIdentities json.RawMessage `json:"client_identities,omitempty"`
@@ -351,7 +354,7 @@ func (service *Service) requestEnrollment(ctx context.Context, primary *url.URL,
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + enrollmentPath
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(contents))
 	if err != nil {
-		return JoinConfiguration{}, fmt.Errorf("create enrollment request: %w", err)
+		return fmt.Errorf("create enrollment request: %w", err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set(nodeKeyHeader, service.signingPublic)
