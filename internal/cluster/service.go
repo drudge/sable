@@ -977,7 +977,6 @@ func writeClusterJSON(directory, name string, value any) error {
 		return fmt.Errorf("sync temporary cluster manifest: %w", err)
 	}
 	if err := temporary.Close(); err != nil {
-		temporary.Close()
 		return fmt.Errorf("close temporary cluster manifest: %w", err)
 	}
 	if err := os.Rename(temporaryPath, filepath.Join(directory, name)); err != nil {
