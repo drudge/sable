@@ -37,19 +37,10 @@ func localClusterForwarders(source forwarderStatsSource) cluster.LocalForwarders
 // form, using the same status mapping the web UI shows. Latency fields only
 // make sense once answers have been timed, so they stay zero without samples.
 func forwarderSummary(stats dnsserver.ForwarderStats, now time.Time) cluster.ForwarderSummary {
-	status := "ok"
-	switch {
-	case stats.Attempts == 0:
-		status = "idle"
-	case !stats.CoolingUntil.IsZero() && stats.CoolingUntil.After(now):
-		status = "cooling"
-	case stats.Answers == 0:
-		status = "failing"
-	}
 	summary := cluster.ForwarderSummary{
 		Forwarder:   stats.Forwarder,
 		Route:       stats.Route,
-		Status:      status,
+		Status:      stats.Status(now),
 		Answered:    stats.Answers,
 		Timeouts:    stats.Timeouts,
 		Errors:      stats.Errors,

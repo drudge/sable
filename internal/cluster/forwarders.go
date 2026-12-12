@@ -112,6 +112,12 @@ func (service *Service) ReportedForwardersByNode(now time.Time) map[string][]For
 // replicas still talk to an older primary; malformed JSON leaves any earlier
 // report in place until it goes stale.
 func (service *Service) recordReportedForwarders(nodeID string, encoded json.RawMessage, now time.Time) {
+	if len(encoded) > maximumForwarderReportBytes {
+		if service.logger != nil {
+			service.logger.Warn("ignore oversized cluster member forwarder stats", "node_id", nodeID, "bytes", len(encoded))
+		}
+		return
+	}
 	var list []ForwarderSummary
 	if err := json.Unmarshal(encoded, &list); err != nil {
 		if service.logger != nil {

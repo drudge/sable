@@ -163,6 +163,9 @@ func TestReportedForwardersByNodeFreshnessEmptyAndLifecycle(t *testing.T) {
 	primary.recordReportedForwarders("replica-2", json.RawMessage(`[]`), now)
 	// Malformed payload must not overwrite an existing valid report.
 	primary.recordReportedForwarders("replica-1", json.RawMessage(`{not-a-list`), now.Add(time.Second))
+	// Oversized payload must not overwrite an existing valid report.
+	oversized := json.RawMessage(`[{"forwarder":"` + strings.Repeat("a", maximumForwarderReportBytes) + `","status":"ok"}]`)
+	primary.recordReportedForwarders("replica-1", oversized, now.Add(2*time.Second))
 
 	byNode := primary.ReportedForwardersByNode(now.Add(5 * time.Second))
 	if len(byNode) != 2 {
