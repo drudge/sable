@@ -52,6 +52,11 @@ type Heartbeat struct {
 	// lately, when it last did, as a JSON object of Unix seconds. It is
 	// carried only to a primary that advertised it takes them.
 	Lookups json.RawMessage `json:"lookups,omitempty"`
+	// Forwarders is a compact per-forwarder snapshot of the replica's stats,
+	// carried only to a primary that advertised it takes them. It crosses as
+	// raw JSON for the same reason alerts do: an entry that gains a field in
+	// a later release still reaches an older primary.
+	Forwarders json.RawMessage `json:"forwarders,omitempty"`
 	// Leases is what the replica holds of every node's DHCP leases and its
 	// own leases the primary lacks, carried only to a primary that
 	// advertised it mirrors them.
@@ -84,6 +89,10 @@ type SyncConfiguration struct {
 	PQCertificates bool           `json:"pq_certificates,omitempty"`
 	AlertProtocol  int            `json:"alert_protocol,omitempty"`
 	LookupProtocol int            `json:"lookup_protocol,omitempty"`
+	// ForwarderProtocol is set by a primary that takes replicas' forwarder
+	// summaries in their heartbeats. A replica that does not know the field
+	// sends none.
+	ForwarderProtocol int `json:"forwarder_protocol,omitempty"`
 	// ClientIdentities is a batch of the lead's client identities as a JSON
 	// list, handed to a replica once a minute. A replica that does not know
 	// the field passes over it.
@@ -117,6 +126,7 @@ func (service *Service) StartMonitoring(ctx context.Context) {
 			var gathering sync.WaitGroup
 			gathering.Go(func() { service.gatherLocalAlerts(monitorContext) })
 			gathering.Go(func() { service.gatherLocalLookups(monitorContext) })
+			gathering.Go(func() { service.gatherLocalForwarders(monitorContext) })
 			gathering.Go(func() { service.gatherClientIdentities(monitorContext) })
 			gathering.Go(func() { service.probePeers(monitorContext) })
 			gathering.Go(func() { service.maintainPQCertificates(monitorContext) })
@@ -227,8 +237,11 @@ func (service *Service) observeHeartbeatLocked(heartbeat Heartbeat, now time.Tim
 	if heartbeat.Lookups != nil && localIsPrimary {
 		service.recordReportedLookups(heartbeat.NodeID, heartbeat.Lookups, now)
 	}
+	if heartbeat.Forwarders != nil && localIsPrimary {
+		service.recordReportedForwarders(heartbeat.NodeID, heartbeat.Forwarders, now)
+	}
 	observed := heartbeat
-	observed.Alerts, observed.Lookups, observed.Leases = nil, nil, nil
+	observed.Alerts, observed.Lookups, observed.Forwarders, observed.Leases = nil, nil, nil, nil
 	service.telemetry[heartbeat.NodeID] = nodeTelemetry{heartbeat: observed, received: now}
 	if service.logger != nil && (!previouslyObserved || previous.heartbeat.AppliedGeneration != heartbeat.AppliedGeneration) {
 		syncState := SyncBehind
@@ -260,6 +273,7 @@ func (service *Service) syncConfigurationLocked(nodeID, stateDigest string, now 
 	if localIsPrimary {
 		configuration.AlertProtocol = alertProtocolVersion
 		configuration.LookupProtocol = lookupProtocolVersion
+		configuration.ForwarderProtocol = forwarderProtocolVersion
 		if service.clientIdentities.Read != nil {
 			configuration.ClientIdentities = service.identityShare.due(nodeID, now)
 		}
@@ -345,6 +359,7 @@ func (service *Service) syncFromPrimary(ctx context.Context) (syncErr error) {
 			service.mu.Lock()
 			service.updatePrimaryID = ""
 			service.alertPrimaryID = ""
+			service.forwarderPrimaryID = ""
 			service.leasePrimaryID = ""
 			service.mu.Unlock()
 		}
@@ -368,6 +383,10 @@ func (service *Service) syncFromPrimary(ctx context.Context) (syncErr error) {
 		updateStatus = nil
 	}
 	heartbeat, alertRevision, lookupRevision := service.primaryHeartbeatLocked(updateStatus, primary, found)
+	var forwarderRevision uint64
+	if found && service.forwarderPrimaryID == primary.ID {
+		heartbeat.Forwarders, forwarderRevision = service.forwarderReport.pending(primary.ID, heartbeat.SentAt)
+	}
 	if found && leasesFor == primary.ID {
 		heartbeat.Leases = leases
 	}
@@ -400,6 +419,9 @@ func (service *Service) syncFromPrimary(ctx context.Context) (syncErr error) {
 	}
 	if heartbeat.Lookups != nil {
 		service.lookupReport.delivered(primary.ID, lookupRevision, heartbeat.SentAt)
+	}
+	if heartbeat.Forwarders != nil {
+		service.forwarderReport.delivered(primary.ID, forwarderRevision, heartbeat.SentAt)
 	}
 	var configuration SyncConfiguration
 	if err := json.NewDecoder(io.LimitReader(response.Body, maximumSyncBytes)).Decode(&configuration); err != nil {
@@ -591,7 +613,7 @@ func (service *Service) adoptSyncConfiguration(ctx context.Context, primary memb
 }
 
 // acceptPrimaryProtocolsLocked keeps the primary's pending update command and
-// notes which update, alert, and lookup protocols it speaks.
+// notes which update, alert, lookup, and forwarder protocols it speaks.
 func (service *Service) acceptPrimaryProtocolsLocked(primaryID string, configuration SyncConfiguration) {
 	service.pendingUpdate = configuration.UpdateCommand
 	service.updatePrimaryID = ""
@@ -605,6 +627,10 @@ func (service *Service) acceptPrimaryProtocolsLocked(primaryID string, configura
 	service.lookupPrimaryID = ""
 	if configuration.LookupProtocol == lookupProtocolVersion && configuration.PrimaryID == primaryID {
 		service.lookupPrimaryID = primaryID
+	}
+	service.forwarderPrimaryID = ""
+	if configuration.ForwarderProtocol == forwarderProtocolVersion && configuration.PrimaryID == primaryID {
+		service.forwarderPrimaryID = primaryID
 	}
 	if service.leasePrimaryID != primaryID {
 		service.leaseAcknowledged, service.leaseRecovered, service.leaseWanted = 0, 0, nil
