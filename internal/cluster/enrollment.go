@@ -354,7 +354,7 @@ func (service *Service) requestEnrollment(ctx context.Context, primary *url.URL,
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + enrollmentPath
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(contents))
 	if err != nil {
-		return fmt.Errorf("create enrollment request: %w", err)
+		return JoinConfiguration{}, fmt.Errorf("create enrollment request: %w", err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set(nodeKeyHeader, service.signingPublic)
