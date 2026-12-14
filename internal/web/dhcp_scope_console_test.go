@@ -132,3 +132,54 @@ func TestDHCPConsoleAddMakesTheIDFromTheName(t *testing.T) {
 		}
 	}
 }
+
+func TestDHCPConsoleSavesAndClearsBootOverrides(t *testing.T) {
+	t.Parallel()
+	server, configuration, _ := newDHCPConsoleServer(t)
+
+	// Saving all boot overrides stores them and re-renders them in the scope dialog.
+	form := url.Values{
+		"id": {"lan"}, "name": {"LAN"}, "subnet": {"192.0.2.0/24"},
+		"range_start": {"192.0.2.100"}, "range_end": {"192.0.2.199"},
+		"router": {"192.0.2.1"}, "domain": {"home.test"},
+		"boot_next_server": {"192.0.2.5"}, "boot_server_name": {"tftp.home.test"},
+		"boot_file": {"undionly.kpxe"}, "boot_uefi_file": {"ipxe.efi"},
+		"boot_uefi_arm64_file": {"ipxe-arm64.efi"}, "boot_ipxe_file": {"http://192.0.2.5/boot.ipxe"},
+	}
+	response := dhcpConsoleRequest(t, server, http.MethodPost, "/ui/dhcp/scopes", form)
+	if response.Code != http.StatusOK {
+		t.Fatalf("save boot overrides = %d: %s", response.Code, response.Body.String())
+	}
+	boot := configuration.snapshot.Config.DHCP.Scopes[0].Boot
+	if boot == nil || boot.NextServer != "192.0.2.5" || boot.ServerName != "tftp.home.test" ||
+		boot.File != "undionly.kpxe" || boot.UEFIFile != "ipxe.efi" ||
+		boot.UEFIARM64File != "ipxe-arm64.efi" || boot.IPXEFile != "http://192.0.2.5/boot.ipxe" {
+		t.Fatalf("saved boot = %+v", boot)
+	}
+	body := dhcpConsoleRequest(t, server, http.MethodGet, "/dhcp?tab=scopes", nil).Body.String()
+	for _, want := range []string{`name="boot_uefi_file"`, `value="ipxe.efi"`, `name="boot_uefi_arm64_file"`, `value="ipxe-arm64.efi"`, `name="boot_ipxe_file"`, `value="http://192.0.2.5/boot.ipxe"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("scope dialog lacks %q", want)
+		}
+	}
+
+	// Overlong boot override is refused in plain dialog terms.
+	tooLong := url.Values{}
+	for k, v := range form {
+		tooLong[k] = append([]string(nil), v...)
+	}
+	tooLong.Set("boot_uefi_file", strings.Repeat("x", 128))
+	refused := dhcpConsoleRequest(t, server, http.MethodPost, "/ui/dhcp/scopes", tooLong)
+	if refused.Code != http.StatusUnprocessableEntity || !strings.Contains(refused.Body.String(), "The UEFI boot file must be at most 127 bytes") {
+		t.Fatalf("overlong uefi_file = %d: %s", refused.Code, refused.Body.String())
+	}
+
+	// Clearing every boot input removes the boot table.
+	for _, key := range []string{"boot_next_server", "boot_server_name", "boot_file", "boot_uefi_file", "boot_uefi_arm64_file", "boot_ipxe_file"} {
+		form.Set(key, "")
+	}
+	cleared := dhcpConsoleRequest(t, server, http.MethodPost, "/ui/dhcp/scopes", form)
+	if cleared.Code != http.StatusOK || configuration.snapshot.Config.DHCP.Scopes[0].Boot != nil {
+		t.Fatalf("clear boot = %d, boot = %+v", cleared.Code, configuration.snapshot.Config.DHCP.Scopes[0].Boot)
+	}
+}
