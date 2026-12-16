@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -128,5 +129,101 @@ func TestForwarderHeartbeatOmittedForOlderPrimary(t *testing.T) {
 	}
 	if reported := primary.ReportedForwardersByNode(time.Now()); len(reported) != 0 {
 		t.Fatalf("the lead holds forwarder summaries it should not have: %+v", reported)
+	}
+}
+
+// joinOldForwarderReplica joins a replica that predates forwarder stats to
+// primary. It reads no forwarder stats, and its heartbeats pass through a
+// recorder that drops the primary's forwarder_protocol advertisement, as an
+// old build ignores the field it does not know.
+func joinOldForwarderReplica(t *testing.T, primary *Service, name, address string) (*Service, *forwarderRecorder) {
+	t.Helper()
+	token, err := primary.CreateEnrollmentToken(context.Background(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := &forwarderRecorder{primary: primary, older: true}
+	replica, err := Open(Options{
+		DataDirectory: t.TempDir(), NodeName: name, AdvertiseURL: "https://" + name + ".example:5380",
+		HTTPClient: &http.Client{Transport: recorder},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replica.Join(context.Background(), JoinOptions{PrimaryURL: primary.advertiseURL, Token: token.Token, Addresses: []string{address}}); err != nil {
+		t.Fatal(err)
+	}
+	return replica, recorder
+}
+
+// expectHealthyMember fails unless the primary sees nodeID online and current.
+func expectHealthyMember(t *testing.T, primary *Service, nodeID string) {
+	t.Helper()
+	for _, node := range primary.Snapshot().Nodes {
+		if node.ID != nodeID {
+			continue
+		}
+		if node.State != StateOnline || node.SyncState != SyncCurrent {
+			t.Fatalf("the lead sees %s as %s/%s, want online/current", node.Name, node.State, node.SyncState)
+		}
+		return
+	}
+	t.Fatalf("the lead has no member %s", nodeID)
+}
+
+// A new primary keeps syncing an old replica that never sends forwarder
+// stats: every heartbeat succeeds, none carries forwarders, the replica stays
+// online and current, and the lead holds no forwarder entry for it.
+func TestForwarderStatsAbsentFromOldReplica(t *testing.T) {
+	t.Parallel()
+	primary, err := Open(Options{DataDirectory: t.TempDir(), NodeName: "dns-1", AdvertiseURL: "https://dns-1.example:5380"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := primary.Initialize(context.Background(), "cluster.example", []string{"192.0.2.1"}); err != nil {
+		t.Fatal(err)
+	}
+	old, recorder := joinOldForwarderReplica(t, primary, "dns-2", "192.0.2.2")
+
+	synchronize(t, old, 4)
+	if old.forwarderPrimaryID != "" {
+		t.Fatalf("the old replica negotiated forwarder stats with %q", old.forwarderPrimaryID)
+	}
+	if carried := recorder.takeCarried(); len(carried) != 4 || slices.Contains(carried, true) {
+		t.Fatalf("heartbeats carried forwarders %v, want four without", carried)
+	}
+	expectHealthyMember(t, primary, old.nodeID)
+	if reported := primary.ReportedForwardersByNode(time.Now()); len(reported) != 0 {
+		t.Fatalf("the lead holds forwarder summaries for a replica that never sent any: %+v", reported)
+	}
+}
+
+// In a mixed cluster the lead keeps the new replica's forwarder stats and has
+// no entry, rather than a failing one, for the old replica beside it.
+func TestForwarderStatsMixedVersionReplicas(t *testing.T) {
+	t.Parallel()
+	primary, replica, recorder := forwarderCluster(t, false)
+	old, oldRecorder := joinOldForwarderReplica(t, primary, "dns-3", "192.0.2.3")
+
+	synchronize(t, replica, 1)
+	replica.gatherLocalForwardersOnce(context.Background(), time.Now())
+	for range 3 {
+		synchronize(t, replica, 1)
+		synchronize(t, old, 1)
+	}
+	if carried := recorder.takeCarried(); !slices.Contains(carried, true) {
+		t.Fatalf("the new replica never carried forwarders: %v", carried)
+	}
+	if carried := oldRecorder.takeCarried(); slices.Contains(carried, true) {
+		t.Fatalf("the old replica carried forwarders: %v", carried)
+	}
+	expectHealthyMember(t, primary, replica.nodeID)
+	expectHealthyMember(t, primary, old.nodeID)
+	reported := primary.ReportedForwardersByNode(time.Now())
+	if _, found := reported[old.nodeID]; found {
+		t.Fatalf("the lead holds an entry for the old replica: %+v", reported[old.nodeID])
+	}
+	if summaries := reported[replica.nodeID]; len(reported) != 1 || len(summaries) != 1 || summaries[0].Forwarder != "1.1.1.1" {
+		t.Fatalf("the lead holds %+v, want only the new replica's one summary", reported)
 	}
 }

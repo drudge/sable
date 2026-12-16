@@ -87,6 +87,18 @@ func TestClusterNodeForwarders(t *testing.T) {
 		expectContains(t, "not reported", body, "DNS forwarders", "This node hasn&#39;t reported forwarder stats yet.")
 	})
 
+	t.Run("an old replica beside one that reported", func(t *testing.T) {
+		state := forwarderTestState(cluster.StateOnline)
+		state.Nodes = append(state.Nodes, cluster.Node{ID: "node-3", Name: "ns3", Role: cluster.RoleReplica, State: cluster.StateOnline, SyncState: cluster.SyncCurrent})
+		reported := map[string][]cluster.ForwarderSummary{"node-2": {{Forwarder: "1.1.1.1", Status: "ok", Answered: 42, Samples: 40}}}
+		server := forwarderTestServer(t, state, reported)
+		body := serveRequest(server, http.MethodGet, "/ui/cluster/node?name=ns3").Body.String()
+		expectContains(t, "old replica", body, "DNS forwarders", "This node hasn&#39;t reported forwarder stats yet.")
+		if strings.Contains(body, "1.1.1.1") || strings.Contains(body, "Last error") {
+			t.Error("the old replica's panel shows another node's forwarders or an error")
+		}
+	})
+
 	t.Run("an unreachable replica", func(t *testing.T) {
 		server := forwarderTestServer(t, forwarderTestState(cluster.StateUnreachable), nil)
 		body := serveRequest(server, http.MethodGet, "/ui/cluster/node?name=ns2").Body.String()
