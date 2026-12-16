@@ -74,9 +74,12 @@ type DHCPRoute struct {
 // DHCPBoot is what a PXE client needs: siaddr and option 150 (RFC 5859),
 // option 66, and option 67 (RFC 2132 §9.4, §9.5).
 type DHCPBoot struct {
-	NextServer string `toml:"next_server,omitempty" json:"next_server,omitempty"`
-	ServerName string `toml:"server_name,omitempty" json:"server_name,omitempty"`
-	File       string `toml:"file,omitempty" json:"file,omitempty"`
+	NextServer    string `toml:"next_server,omitempty" json:"next_server,omitempty"`
+	ServerName    string `toml:"server_name,omitempty" json:"server_name,omitempty"`
+	File          string `toml:"file,omitempty" json:"file,omitempty"`
+	UEFIFile      string `toml:"uefi_file,omitempty" json:"uefi_file,omitempty"`
+	UEFIARM64File string `toml:"uefi_arm64_file,omitempty" json:"uefi_arm64_file,omitempty"`
+	IPXEFile      string `toml:"ipxe_file,omitempty" json:"ipxe_file,omitempty"`
 }
 
 // DHCPRange is an inclusive pool of dynamic addresses. In a cluster each range
@@ -188,6 +191,13 @@ func (scope *DHCPScope) normalize() {
 		scope.Boot.NextServer = canonicalAddress(scope.Boot.NextServer)
 		scope.Boot.ServerName = strings.TrimSpace(scope.Boot.ServerName)
 		scope.Boot.File = strings.TrimSpace(scope.Boot.File)
+		scope.Boot.UEFIFile = strings.TrimSpace(scope.Boot.UEFIFile)
+		scope.Boot.UEFIARM64File = strings.TrimSpace(scope.Boot.UEFIARM64File)
+		scope.Boot.IPXEFile = strings.TrimSpace(scope.Boot.IPXEFile)
+		if scope.Boot.NextServer == "" && scope.Boot.ServerName == "" && scope.Boot.File == "" &&
+			scope.Boot.UEFIFile == "" && scope.Boot.UEFIARM64File == "" && scope.Boot.IPXEFile == "" {
+			scope.Boot = nil
+		}
 	}
 	for index := range scope.Ranges {
 		pool := &scope.Ranges[index]

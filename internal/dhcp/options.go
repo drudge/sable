@@ -41,8 +41,8 @@ func (compiled *scope) compileOptions(settings config.DHCPScope) error {
 	if boot := settings.Boot; boot != nil {
 		compiled.nextServer = parseAddr(boot.NextServer)
 		compiled.serverName, compiled.bootFile = boot.ServerName, boot.File
+		compiled.uefiBootFile, compiled.uefiARM64BootFile, compiled.ipxeBootFile = boot.UEFIFile, boot.UEFIARM64File, boot.IPXEFile
 		add(optionTFTPServer, []byte(boot.ServerName))
-		add(optionBootFile, []byte(boot.File))
 		add(optionTFTPAddresses, packAddrs(parseAddrs([]string{boot.NextServer})))
 	}
 	for _, option := range settings.Options {
@@ -113,6 +113,9 @@ func (compiled *scope) replyOptions(request Packet, serverID netip.Addr) []Optio
 	}
 	basics := []Option{{Code: optionDNS, Data: packAddrs(dnsServers)}}
 	var others []Option
+	if bootFile := compiled.bootFileFor(request); bootFile != "" && (!listed || slices.Contains(asked, optionBootFile)) {
+		others = append(others, Option{Code: optionBootFile, Data: []byte(bootFile)})
+	}
 	for _, option := range compiled.options {
 		switch {
 		case slices.Contains(basicOptions, option.Code):

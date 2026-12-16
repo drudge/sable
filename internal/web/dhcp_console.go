@@ -185,5 +185,10 @@ func dhcpScopeView(scope config.DHCPScope) pages.DHCPScopeView {
 	if len(scope.Ranges) > 0 {
 		view.RangeStart, view.RangeEnd, view.MoreRanges = scope.Ranges[0].Start, scope.Ranges[0].End, len(scope.Ranges)-1
 	}
+	if scope.Boot != nil {
+		view.BootNextServer, view.BootServerName = scope.Boot.NextServer, scope.Boot.ServerName
+		view.BootFile, view.BootUEFIFile = scope.Boot.File, scope.Boot.UEFIFile
+		view.BootUEFIARM64File, view.BootIPXEFile = scope.Boot.UEFIARM64File, scope.Boot.IPXEFile
+	}
 	return view
 }

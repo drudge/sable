@@ -56,6 +56,9 @@ type DHCPLeaseRow struct {
 // DHCPScopeView is one scope and its reservations.
 type DHCPScopeView struct {
 	ID, Name, Subnet, Router, Domain, DNS, Lease string
+	BootNextServer, BootServerName               string
+	BootFile, BootUEFIFile, BootUEFIARM64File    string
+	BootIPXEFile                                 string
 	// Suggest keys an Add Scope dialog filled in from a host network, so
 	// each network gets its own.
 	Suggest string

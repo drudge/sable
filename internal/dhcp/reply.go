@@ -58,7 +58,7 @@ func (exchange *exchange) addBoot(reply *Packet) {
 	if compiled.nextServer.IsValid() {
 		reply.SIAddr = compiled.nextServer
 	}
-	reply.SName, reply.File = compiled.serverName, compiled.bootFile
+	reply.SName, reply.File = compiled.serverName, compiled.bootFileFor(exchange.request)
 }
 
 // leaseOptions are the lease time and the renewal and rebinding times at

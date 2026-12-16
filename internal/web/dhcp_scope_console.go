@@ -109,7 +109,44 @@ func dhcpScopeFromForm(service dhcpService, who actor, id string, add bool, requ
 		}
 	}
 	scope.Ranges, err = dhcpFormRanges(scope.Ranges, field("range_start"), field("range_end"), service.clusterNodes())
+	scope.Boot = dhcpFormBoot(scope.Boot, request)
 	return scope, err
+}
+
+// dhcpFormBoot updates the scope's PXE boot fields from the dialog when any
+// boot field was posted, keeping an existing boot table untouched for callers
+// that don't send those inputs and dropping the table when every field is empty.
+func dhcpFormBoot(current *config.DHCPBoot, request *http.Request) *config.DHCPBoot {
+	keys := []string{"boot_next_server", "boot_server_name", "boot_file", "boot_uefi_file", "boot_uefi_arm64_file", "boot_ipxe_file"}
+	posted := false
+	for _, key := range keys {
+		if _, ok := request.Form[key]; ok {
+			posted = true
+			break
+		}
+	}
+	if !posted {
+		return current
+	}
+	boot := config.DHCPBoot{}
+	if current != nil {
+		boot = *current
+	}
+	set := func(key string, target *string) {
+		if _, ok := request.Form[key]; ok {
+			*target = strings.TrimSpace(request.FormValue(key))
+		}
+	}
+	set("boot_next_server", &boot.NextServer)
+	set("boot_server_name", &boot.ServerName)
+	set("boot_file", &boot.File)
+	set("boot_uefi_file", &boot.UEFIFile)
+	set("boot_uefi_arm64_file", &boot.UEFIARM64File)
+	set("boot_ipxe_file", &boot.IPXEFile)
+	if boot == (config.DHCPBoot{}) {
+		return nil
+	}
+	return &boot
 }
 
 // dhcpFirstRange sets the scope's first range, the one the dialog edits, and

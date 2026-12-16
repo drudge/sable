@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -334,5 +335,110 @@ func TestDHCPScopeIDFromName(t *testing.T) {
 		if got := DHCPScopeID(text); got != want {
 			t.Errorf("DHCPScopeID(%q) = %q, want %q", text, got, want)
 		}
+	}
+}
+
+// A boot table with architecture and iPXE overrides round trips through the
+// file and the JSON API, and an empty boot table stays out of both.
+func TestDHCPBootFileOverridesRoundTrip(t *testing.T) {
+	loaded, err := decodeDHCP(t, `
+[[dhcp.scopes]]
+id = "lan"
+name = "LAN"
+subnet = "10.0.7.0/24"
+[[dhcp.scopes.ranges]]
+start = "10.0.7.100"
+end = "10.0.7.199"
+[dhcp.scopes.boot]
+next_server = "10.0.7.5"
+file = "undionly.kpxe"
+uefi_file = "ipxe.efi"
+uefi_arm64_file = "ipxe-arm64.efi"
+ipxe_file = "http://10.0.7.5/boot.ipxe"
+`)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	boot := loaded.DHCP.Scopes[0].Boot
+	if boot == nil {
+		t.Fatal("boot table missing")
+	}
+	want := &DHCPBoot{NextServer: "10.0.7.5", File: "undionly.kpxe",
+		UEFIFile: "ipxe.efi", UEFIARM64File: "ipxe-arm64.efi", IPXEFile: "http://10.0.7.5/boot.ipxe"}
+	if !reflect.DeepEqual(boot, want) {
+		t.Errorf("boot = %#v, want %#v", boot, want)
+	}
+	encoded, err := toml.Marshal(loaded)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	again, err := Decode(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatalf("decode the encoded configuration: %v\n%s", err, encoded)
+	}
+	if !reflect.DeepEqual(again.DHCP.Scopes[0].Boot, want) {
+		t.Errorf("round trip changed boot:\n got %+v\nwant %+v", again.DHCP.Scopes[0].Boot, want)
+	}
+}
+
+func TestDHCPBootEmptyTableLeftOut(t *testing.T) {
+	loaded, err := decodeDHCP(t, `
+[[dhcp.scopes]]
+id = "lan"
+name = "LAN"
+subnet = "10.0.7.0/24"
+[[dhcp.scopes.ranges]]
+start = "10.0.7.100"
+end = "10.0.7.199"
+[dhcp.scopes.boot]
+`)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	scope := loaded.DHCP.Scopes[0]
+	if scope.Boot != nil {
+		t.Errorf("boot = %+v; an empty boot table should normalize away", *scope.Boot)
+	}
+	encoded, err := toml.Marshal(loaded)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if strings.Contains(string(encoded), "boot") {
+		t.Errorf("encoded configuration mentions boot:\n%s", encoded)
+	}
+	asJSON, err := json.Marshal(scope)
+	if err != nil {
+		t.Fatalf("Marshal JSON: %v", err)
+	}
+	if strings.Contains(string(asJSON), `"boot"`) {
+		t.Errorf("JSON mentions boot: %s", asJSON)
+	}
+}
+
+func TestDHCPBootOverrideLengthLimits(t *testing.T) {
+	long := strings.Repeat("x", maximumDHCPBootFile+1)
+	body := func(boot string) string {
+		return "\n[[dhcp.scopes]]\nid = \"lan\"\nname = \"LAN\"\nsubnet = \"10.0.7.0/24\"\n" +
+			"[[dhcp.scopes.ranges]]\nstart = \"10.0.7.100\"\nend = \"10.0.7.199\"\n[dhcp.scopes.boot]\n" + boot
+	}
+	cases := []struct{ name, boot, want string }{
+		{"uefi_file too long", "uefi_file = \"" + long + "\"", "dhcp.scopes[0].boot.uefi_file must be at most 127 bytes"},
+		{"uefi_arm64_file too long", "uefi_arm64_file = \"" + long + "\"", "dhcp.scopes[0].boot.uefi_arm64_file must be at most 127 bytes"},
+		{"ipxe_file too long", "ipxe_file = \"" + long + "\"", "dhcp.scopes[0].boot.ipxe_file must be at most 127 bytes"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := decodeDHCP(t, body(testCase.boot))
+			if err == nil {
+				t.Fatal("Decode succeeded, want a validation error")
+			}
+			if !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("error = %v, want it to mention %q", err, testCase.want)
+			}
+		})
+	}
+	// An iPXE override may be an HTTP URL.
+	if _, err := decodeDHCP(t, body(`ipxe_file = "http://10.0.7.5/boot.ipxe"`)); err != nil {
+		t.Fatalf("a URL in ipxe_file should validate: %v", err)
 	}
 }

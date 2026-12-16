@@ -687,7 +687,10 @@ conflict_probe = "500ms"
 [dhcp.scopes.boot]
 next_server = "10.0.7.5"
 server_name = ""
-file = "pxelinux.0"
+file = "undionly.kpxe"                  # default, and legacy BIOS
+uefi_file = "ipxe.efi"                  # client arch (option 93) 6, 7, 9
+uefi_arm64_file = "ipxe-arm64.efi"      # client arch 11
+ipxe_file = "http://10.0.7.5/boot.ipxe" # user class "iPXE" (option 77)
 
 [[dhcp.scopes.ranges]]
 start = "10.0.7.100"
@@ -732,8 +735,16 @@ it.
 | `conflict_probe` | `500ms` | How long to wait for a reply when checking that an address is free before offering it. `0s` turns probing off. Up to `2s`, and with `offer_delay` no more than `2.5s` in all, so the offer beats the client's first retransmission (RFC 2131 §4.1). |
 
 `boot` sets what PXE clients need: `next_server` (siaddr and option 150),
-`server_name` (option 66, up to 63 bytes), and `file` (option 67, up to 127
-bytes).
+`server_name` (option 66, up to 63 bytes), and the boot file sent in option 67
+and the BOOTP `file` header (each up to 127 bytes). For mixed networks, set
+optional overrides alongside `file`: `ipxe_file` matches clients that send the
+`iPXE` user class (option 77, plain text or RFC 3004 length-prefixed) and may
+be an HTTP URL; `uefi_file` matches x86/x64 UEFI clients (option 93
+architectures 6, 7, and 9); `uefi_arm64_file` matches ARM64 UEFI clients
+(architecture 11). Sable checks `ipxe_file` first, then option 93, and falls
+back to `file`. An empty `boot` table is left out when saved. The same fields
+are under **Network Boot (PXE)** in the scope dialog
+([Network boot](guides/dhcp.md#network-boot)).
 
 **Ranges** are inclusive pools of dynamic addresses inside the subnet, never
 the network or broadcast address, and they can't overlap. An exclusion is the

@@ -34,8 +34,8 @@ func (kind MessageType) String() string {
 	return "unknown"
 }
 
-// Option codes the engine reads or writes itself (RFC 2132, RFC 3046,
-// RFC 3397, RFC 3442, RFC 5859, RFC 6842, RFC 8925).
+// Option codes the engine reads or writes itself (RFC 2132, RFC 3004,
+// RFC 3046, RFC 3397, RFC 3442, RFC 4578, RFC 5859, RFC 6842, RFC 8925).
 const (
 	optionSubnetMask    = 1
 	optionRouter        = 3
@@ -57,8 +57,10 @@ const (
 	optionClientID      = 61
 	optionTFTPServer    = 66
 	optionBootFile      = 67
+	optionUserClass     = 77
 	optionClientFQDN    = 81
 	optionRelayInfo     = 82
+	optionClientArch    = 93
 	optionV6OnlyPrefer  = 108
 	optionSubnetSelect  = 118
 	optionSearch        = 119
