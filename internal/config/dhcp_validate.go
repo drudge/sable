@@ -219,6 +219,15 @@ func validateDHCPBoot(field string, boot *DHCPBoot) []error {
 	if len(boot.File) > maximumDHCPBootFile {
 		problems = append(problems, fmt.Errorf("%s.file must be at most %d bytes", field, maximumDHCPBootFile))
 	}
+	if len(boot.UEFIFile) > maximumDHCPBootFile {
+		problems = append(problems, fmt.Errorf("%s.uefi_file must be at most %d bytes", field, maximumDHCPBootFile))
+	}
+	if len(boot.UEFIARM64File) > maximumDHCPBootFile {
+		problems = append(problems, fmt.Errorf("%s.uefi_arm64_file must be at most %d bytes", field, maximumDHCPBootFile))
+	}
+	if len(boot.IPXEFile) > maximumDHCPBootFile {
+		problems = append(problems, fmt.Errorf("%s.ipxe_file must be at most %d bytes", field, maximumDHCPBootFile))
+	}
 	return problems
 }
 

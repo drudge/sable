@@ -22,19 +22,22 @@ type scope struct {
 	reservedNames map[string]string
 	// domain is the zone lease names register in; empty when the scope
 	// registers none.
-	domain       string
-	lease        time.Duration
-	dns          []netip.Addr
-	routerSet    bool
-	options      []Option // every configured option but 108, by code
-	v6OnlyWait   uint32
-	v6OnlySet    bool
-	nextServer   netip.Addr
-	serverName   string
-	bootFile     string
-	flags        scopeFlags
-	offerDelay   time.Duration
-	probeTimeout time.Duration
+	domain            string
+	lease             time.Duration
+	dns               []netip.Addr
+	routerSet         bool
+	options           []Option // every configured option but 108, by code
+	v6OnlyWait        uint32
+	v6OnlySet         bool
+	nextServer        netip.Addr
+	serverName        string
+	bootFile          string
+	uefiBootFile      string
+	uefiARM64BootFile string
+	ipxeBootFile      string
+	flags             scopeFlags
+	offerDelay        time.Duration
+	probeTimeout      time.Duration
 }
 
 type scopeFlags struct {

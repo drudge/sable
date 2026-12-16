@@ -8,6 +8,8 @@ import (
 func FuzzParse(f *testing.F) {
 	f.Add(clientPacket(Discover, testMAC).Marshal())
 	f.Add(clientPacket(Request, testMAC, ourServerID(), addrOption(optionRequestedIP, "10.0.7.110")).Marshal())
+	f.Add(clientPacket(Discover, testMAC, Option{Code: optionUserClass, Data: []byte("iPXE")}, clientArchOption(7)).Marshal())
+	f.Add(clientPacket(Discover, testMAC, Option{Code: optionUserClass, Data: []byte{4, 'i', 'P', 'X', 'E'}}, clientArchOption(11)).Marshal())
 	f.Add([]byte{1, 1, 6, 0})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		packet, err := Parse(data)
@@ -26,12 +28,17 @@ func FuzzHandle(f *testing.F) {
 	f.Add(clientPacket(Discover, testMAC).Marshal(), false)
 	f.Add(clientPacket(Request, testMAC, addrOption(optionRequestedIP, "10.0.7.110")).Marshal(), true)
 	f.Add(clientPacket(Inform, testMAC).Marshal(), false)
+	f.Add(clientPacket(Discover, testMAC, clientArchOption(7)).Marshal(), false)
+	f.Add(clientPacket(Discover, testMAC, clientArchOption(11)).Marshal(), true)
+	f.Add(clientPacket(Discover, testMAC, Option{Code: optionUserClass, Data: []byte("iPXE")}, clientArchOption(7)).Marshal(), false)
+	f.Add(clientPacket(Discover, testMAC, Option{Code: optionUserClass, Data: []byte{4, 'i', 'P', 'X', 'E'}}).Marshal(), false)
+	f.Add(clientPacket(Discover, testMAC, Option{Code: optionClientArch, Data: []byte{7}}, Option{Code: optionUserClass, Data: []byte{5, 'i', 'P'}}).Marshal(), false)
 	f.Fuzz(func(t *testing.T, data []byte, relayed bool) {
 		packet, err := Parse(data)
 		if err != nil {
 			return
 		}
-		engine := newTestEngine(t, nil)
+		engine := newTestEngine(t, fullBootConfig)
 		meta := testLink
 		if relayed {
 			packet.GIAddr = netip.MustParseAddr("10.0.7.1")
