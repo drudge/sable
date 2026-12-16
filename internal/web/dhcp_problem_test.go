@@ -20,6 +20,10 @@ func TestDHCPProblemTextNamesFields(t *testing.T) {
 		"address must be an IPv4 address":                                                                         "The address must be an IPv4 address",
 		"dhcp.scopes[0].router is inside ranges[0]\ndhcp.scopes[0].id is required":                                "The router is inside a range\nThe ID is required",
 		"192.0.2.9 is already reserved for 00:11:22:33:44:55":                                                     "192.0.2.9 is already reserved for 00:11:22:33:44:55",
+		"dhcp.scopes[0].boot.next_server must be an IPv4 address":                                                 "The boot server IP must be an IPv4 address",
+		"dhcp.scopes[0].boot.uefi_file must be at most 127 bytes":                                                 "The UEFI boot file must be at most 127 bytes",
+		"dhcp.scopes[0].boot.uefi_arm64_file must be at most 127 bytes":                                           "The ARM64 UEFI boot file must be at most 127 bytes",
+		"dhcp.scopes[0].boot.ipxe_file must be at most 127 bytes":                                                 "The iPXE boot file must be at most 127 bytes",
 	} {
 		if got := dhcpProblemText(message); got != want {
 			t.Errorf("dhcpProblemText(%q)\n got %q\nwant %q", message, got, want)

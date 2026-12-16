@@ -8,11 +8,13 @@ import (
 
 // dhcpProblemPath matches a place in the [dhcp] settings, such as
 // dhcp.scopes[0].router or ranges[1], as the validator names it.
-var dhcpProblemPath = regexp.MustCompile(`dhcp\.scopes\[\d+\](?:\.(reservations|ranges)\[\d+\])?(?:\.([a-z_]+)(?:\[\d+\])?)?|dhcp\.enabled|\b(scopes|ranges|reservations)\[\d+\]|^(mac|address)\b`)
+var dhcpProblemPath = regexp.MustCompile(`dhcp\.scopes\[\d+\](?:\.(reservations|ranges)\[\d+\]|\.boot)?(?:\.([a-z0-9_]+)(?:\[\d+\])?)?|dhcp\.enabled|\b(scopes|ranges|reservations)\[\d+\]|^(mac|address)\b`)
 
 // dhcpFieldLabels name the settings the way the console's dialogs label them.
 var dhcpFieldLabels = map[string]string{
 	"id": "ID", "dns": "DNS servers", "lease": "lease time", "mac": "MAC address", "ntp": "time servers",
+	"next_server": "boot server IP", "server_name": "boot server name", "file": "boot file",
+	"uefi_file": "UEFI boot file", "uefi_arm64_file": "ARM64 UEFI boot file", "ipxe_file": "iPXE boot file",
 }
 
 // dhcpProblemText rewrites a refusal for the console, where the settings'

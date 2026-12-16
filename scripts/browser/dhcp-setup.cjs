@@ -22,7 +22,7 @@ const {chromium} = require('playwright');
 
     const dialog = page.getByRole('dialog', {name: 'Add Scope'}).filter({visible: true});
     await dialog.waitFor();
-    assert.equal(await dialog.getByLabel('Name').inputValue(), 'LAN');
+    assert.equal(await dialog.getByLabel('Name', {exact: true}).inputValue(), 'LAN');
     assert.equal(await dialog.getByLabel('Subnet').inputValue(), '192.0.2.0/24');
     assert.equal(await dialog.getByLabel('Range Start').inputValue(), '192.0.2.100');
     assert.equal(await dialog.getByLabel('Range End').inputValue(), '192.0.2.199');
@@ -32,12 +32,12 @@ const {chromium} = require('playwright');
     const id = dialog.getByLabel('ID');
     assert.equal(await id.inputValue(), '', 'an add leaves the ID to the name');
     assert.equal(await id.getAttribute('placeholder'), 'lan');
-    await dialog.getByLabel('Name').fill('Home Lab');
+    await dialog.getByLabel('Name', {exact: true}).fill('Home Lab');
     assert.equal(await id.getAttribute('placeholder'), 'home-lab', 'the placeholder shows the ID the name makes');
     await id.fill('Bad ID');
     assert.equal(await id.evaluate(input => input.validity.patternMismatch), true, 'the ID pattern refuses capitals and spaces');
     await id.fill('');
-    await dialog.getByLabel('Name').fill('LAN');
+    await dialog.getByLabel('Name', {exact: true}).fill('LAN');
 
     // Typing a subnet fills the range and router in, but never over a value
     // the operator typed.

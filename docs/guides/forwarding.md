@@ -58,7 +58,7 @@ Sable never reorders the list you saved. In every order, a forwarder that just f
 
 Forwarders that conditional routes and forwarder zones use are listed under **Routes and forwarder zones**, read-only. You change them in **Zones** and `resolver.routes`.
 
-The numbers count client queries that missed the cache and reached each forwarder since Sable started, so a forwarder shows **No traffic yet** until one does, even if it tests fine. For each forwarder the table shows how many queries it answered, the median and 95th percentile of its latest 128 response times, its timeouts and other errors, and its last error. Each cluster node shows its own numbers on its own Settings page.
+The numbers count client queries that missed the cache and reached each forwarder since Sable started, so a forwarder shows **No traffic yet** until one does, even if it tests fine. For each forwarder the table shows how many queries it answered, the median and 95th percentile of its latest 128 response times, its timeouts and other errors, and its last error. Each cluster node shows its own numbers on its own Settings page, and replicas share those summaries in their cluster heartbeats so the primary shows every node's forwarder stats in its **Cluster** node drawer. **Test** stays local to the node whose Settings page you open.
 
 **Test** asks every saved forwarder, straight from this node and over its own transport:
 

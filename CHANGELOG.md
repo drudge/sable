@@ -8,6 +8,38 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.1] - 2026-12-15
+
+### Upgrading from 1.10.0
+
+- **Upgrade every cluster node before setting per-architecture or iPXE boot
+  files.** Older nodes reject the new `uefi_file`, `uefi_arm64_file` and
+  `ipxe_file` keys in `sable.toml`. Leave them unset while nodes run mixed
+  versions.
+- **Replicas report forwarder stats once they run this release.** Until a
+  replica is updated, its drawer on the primary notes that it hasn't reported
+  forwarder stats yet.
+
+### Boot mixed BIOS, UEFI and iPXE networks from one DHCP scope
+
+- **Each scope can serve different PXE boot files by firmware and iPXE class.**
+  A scope used to send one boot file to every client. Under **Network Boot
+  (PXE)** in the DHCP scope dialog (or `[dhcp.scopes.boot]` in `sable.toml`),
+  you can now set separate boot files for x86/x64 UEFI, ARM64 UEFI and iPXE
+  clients while keeping the default boot file for legacy BIOS. (RFC 4578)
+- **iPXE clients chain directly to your boot script without looping.** When a
+  client identifies itself as iPXE, Sable sends **iPXE Boot File or URL** ahead
+  of the firmware loader, so you can boot BIOS, UEFI and iPXE clients from one
+  scope. See the [DHCP guide](https://github.com/drudge/sable/blob/main/docs/guides/dhcp.md#network-boot). (RFC 3004)
+
+### See every cluster node's DNS forwarders from the primary
+
+- **The Cluster node drawer shows each node's upstream DNS forwarder stats.**
+  You used to have to open each replica's own **Settings** page to check its
+  forwarders. Opening any node on the primary's **Cluster** page now shows its
+  forwarders under **DNS forwarders** with status, answered queries, median and
+  95th-percentile latency, failures and recent errors. See the [forwarding guide](https://github.com/drudge/sable/blob/main/docs/guides/forwarding.md#edit-the-list-and-see-how-each-forwarder-is-doing).
+
 ## [1.10.0] - 2026-12-10
 
 Sable 1.10.0 hardens clusters, DNSSEC and sign-in, and gets cluster traffic

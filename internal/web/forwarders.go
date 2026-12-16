@@ -62,18 +62,10 @@ func forwarderStatView(stats dnsserver.ForwarderStats, now time.Time) pages.Forw
 	view := pages.ForwarderStatView{
 		Forwarder: stats.Forwarder, Route: stats.Route,
 		Answered: stats.Answers, Timeouts: stats.Timeouts, Errors: stats.Errors,
-		Status: "ok",
+		Status: stats.Status(now),
 	}
 	if stats.Samples > 0 {
 		view.Median, view.P95 = formatResponseTime(stats.Median), formatResponseTime(stats.P95)
-	}
-	switch {
-	case stats.Attempts == 0:
-		view.Status = "idle"
-	case !stats.CoolingUntil.IsZero() && stats.CoolingUntil.After(now):
-		view.Status = "cooling"
-	case stats.Answers == 0:
-		view.Status = "failing"
 	}
 	if stats.LastError != "" {
 		view.LastError = "Last error " + formatApproximateDuration(now.Sub(stats.LastErrorAt)) + " ago: " + stats.LastError

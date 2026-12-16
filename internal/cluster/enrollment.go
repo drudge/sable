@@ -110,6 +110,9 @@ type JoinConfiguration struct {
 	// LookupProtocol is set only on synchronization, by a primary that takes
 	// replicas' lookups in their heartbeats.
 	LookupProtocol int `json:"lookup_protocol,omitempty"`
+	// ForwarderProtocol is set only on synchronization, by a primary that
+	// takes replicas' forwarder summaries in their heartbeats.
+	ForwarderProtocol int `json:"forwarder_protocol,omitempty"`
 	// ClientIdentities is set only on synchronization, by a primary handing a
 	// replica its client identities.
 	ClientIdentities json.RawMessage `json:"client_identities,omitempty"`

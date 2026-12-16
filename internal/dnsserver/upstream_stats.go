@@ -251,6 +251,22 @@ type ForwarderStats struct {
 	LastErrorAt  time.Time `json:"last_error_at,omitzero"`
 }
 
+// Status reports the forwarder's health at now: "idle" before its first
+// attempt, "cooling" while it is tried last after failing, "failing" when it
+// has attempted queries without answering any, and "ok" otherwise.
+func (stats ForwarderStats) Status(now time.Time) string {
+	switch {
+	case stats.Attempts == 0:
+		return "idle"
+	case !stats.CoolingUntil.IsZero() && stats.CoolingUntil.After(now):
+		return "cooling"
+	case stats.Answers == 0:
+		return "failing"
+	default:
+		return "ok"
+	}
+}
+
 func (table *forwarderStatsTable) snapshot(forwarder string) ForwarderStats {
 	result := ForwarderStats{Forwarder: forwarder}
 	stats := table.lookup(forwarder)
