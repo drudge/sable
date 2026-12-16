@@ -751,6 +751,10 @@ func (process *process) startAlerts() {
 	alertDispatcher.Add(watches.alertSources()...)
 	clusterService.SetLocalAlerts(alertDispatcher.Local)
 	clusterService.SetLocalLookups(database.ClientLastLookups)
+
+	// A replica shares its forwarder stats with the primary so the node drawer
+	// shows every node's upstream health, not just the lead's.
+	clusterService.SetLocalForwarders(localClusterForwarders(process.handler))
 	// The lead hands replicas the addresses it has tied to hardware, since a
 	// replica may not see the network's hardware addresses itself.
 	clusterService.SetClientIdentities(cluster.ClientIdentities{

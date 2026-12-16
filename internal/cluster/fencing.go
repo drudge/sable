@@ -177,6 +177,7 @@ func (service *Service) stepDown(ctx context.Context, target member, configurati
 	clear(service.primaryClaims)
 	clear(service.reportedAlerts)
 	clear(service.reportedLookups)
+	clear(service.reportedForwarders)
 	service.mu.Unlock()
 	if service.logger != nil {
 		service.logger.Warn("stale cluster primary stepped down",
