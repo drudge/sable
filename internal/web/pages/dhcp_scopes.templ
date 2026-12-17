@@ -156,33 +156,30 @@ templ dhcpScopeDialog(scope DHCPScopeView, add bool) {
 				if add {
 					@components.Field(components.FieldProps{ID: dhcpScopeFormID(scope, add) + "__id", Label: "ID", Help: "Made from the name when left empty. It can't change later.", Input: templ.Attributes{"name": "id", "class": "mono-input", "placeholder": dhcpOr(scope.ID, "lan"), "pattern": "[a-z0-9][a-z0-9\\-]*", "maxlength": "32", "autocomplete": "off", "spellcheck": "false", "data-dhcp-scope-id": true}})
 				}
+				@dhcpScopeBootFields(scope, add)
 			}
-			<details class="record-advanced">
-				<summary>
-					@Icon("hard-drive")
-					<span>Network Boot (PXE)</span><span class="record-advanced-chevron" aria-hidden="true"></span>
-				</summary>
-				<div class="record-advanced-content">
-					<p class="field-help">iPXE clients get the iPXE file first, then UEFI clients by architecture (option 93), and everything else falls back to the default boot file.</p>
-					<div class="record-field-grid two">
-						@dhcpScopeField(scope, add, "boot_next_server", "Boot Server IP", "", "10.0.7.5", "mono-input", templ.Attributes{"value": scope.BootNextServer, "inputmode": "decimal", "spellcheck": "false"})
-						@dhcpScopeField(scope, add, "boot_server_name", "Boot Server Name", "", "tftp.lan", "mono-input", templ.Attributes{"value": scope.BootServerName, "maxlength": "63", "spellcheck": "false"})
-					</div>
-					<div class="record-field-grid two">
-						@dhcpScopeField(scope, add, "boot_file", "Boot File (BIOS / Default)", "", "undionly.kpxe", "mono-input", templ.Attributes{"value": scope.BootFile, "maxlength": "127", "spellcheck": "false"})
-						@dhcpScopeField(scope, add, "boot_uefi_file", "UEFI Boot File", "", "ipxe.efi", "mono-input", templ.Attributes{"value": scope.BootUEFIFile, "maxlength": "127", "spellcheck": "false"})
-					</div>
-					<div class="record-field-grid two">
-						@dhcpScopeField(scope, add, "boot_uefi_arm64_file", "ARM64 UEFI Boot File", "", "ipxe-arm64.efi", "mono-input", templ.Attributes{"value": scope.BootUEFIARM64File, "maxlength": "127", "spellcheck": "false"})
-						@dhcpScopeField(scope, add, "boot_ipxe_file", "iPXE Boot File or URL", "", "http://10.0.7.5/boot.ipxe", "mono-input", templ.Attributes{"value": scope.BootIPXEFile, "maxlength": "127", "spellcheck": "false"})
-					</div>
-				</div>
-			</details>
 			@components.DialogFooter("Cancel") {
 				@components.Button(components.ButtonProps{Label: ifThen(add, "Add Scope", "Save Scope"), Icon: "check", Type: "submit", Attrs: templ.Attributes{"data-replica-primary-action": true}})
 			}
 		</form>
 	}
+}
+
+// dhcpScopeBootFields are the scope's network boot (PXE) settings, grouped
+// into where clients boot from and which file each kind of client gets.
+templ dhcpScopeBootFields(scope DHCPScopeView, add bool) {
+	@components.FormSectionHeading("Boot Server", "Where network boot (PXE) clients load their boot file from.")
+	<div class="record-field-grid two">
+		@dhcpScopeField(scope, add, "boot_next_server", "Server IP", "", "10.0.7.5", "mono-input", templ.Attributes{"value": scope.BootNextServer, "inputmode": "decimal", "spellcheck": "false"})
+		@dhcpScopeField(scope, add, "boot_server_name", "Server Name", "", "tftp.lan", "mono-input", templ.Attributes{"value": scope.BootServerName, "maxlength": "63", "spellcheck": "false"})
+	</div>
+	@components.FormSectionHeading("Boot Files", "iPXE clients get the iPXE file, UEFI clients the file for their architecture, and every other client the default.")
+	<div class="record-field-grid two">
+		@dhcpScopeField(scope, add, "boot_file", "Default (BIOS)", "", "undionly.kpxe", "mono-input", templ.Attributes{"value": scope.BootFile, "maxlength": "127", "spellcheck": "false"})
+		@dhcpScopeField(scope, add, "boot_ipxe_file", "iPXE File or URL", "", "http://10.0.7.5/boot.ipxe", "mono-input", templ.Attributes{"value": scope.BootIPXEFile, "maxlength": "127", "spellcheck": "false"})
+		@dhcpScopeField(scope, add, "boot_uefi_file", "UEFI x64", "", "ipxe.efi", "mono-input", templ.Attributes{"value": scope.BootUEFIFile, "maxlength": "127", "spellcheck": "false"})
+		@dhcpScopeField(scope, add, "boot_uefi_arm64_file", "UEFI ARM64", "", "ipxe-arm64.efi", "mono-input", templ.Attributes{"value": scope.BootUEFIARM64File, "maxlength": "127", "spellcheck": "false"})
+	</div>
 }
 
 // dhcpScopeRangeHelpID is the line under the range, which both range fields
