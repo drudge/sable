@@ -8,6 +8,17 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.2] - 2026-12-17
+
+### Tidier PXE settings in the DHCP scope dialog
+
+- **Network boot fields now live in one place.** In the DHCP scope dialog,
+  the separate **Network Boot (PXE)** section under **Advanced Options** is
+  gone. Its fields now sit inside **Advanced Options**, grouped under **Boot
+  Server** and **Boot Files**, and stack cleanly on a phone. Your existing
+  boot settings and `[dhcp.scopes.boot]` keys are unchanged. See the
+  [DHCP guide](https://github.com/drudge/sable/blob/main/docs/guides/dhcp.md#network-boot).
+
 ## [1.11.0-beta.1] - 2026-12-15
 
 ### Upgrading from 1.10.0
