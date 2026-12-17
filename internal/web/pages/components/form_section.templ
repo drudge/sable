@@ -1,0 +1,27 @@
+package components
+
+// FormSectionHeading titles a group of fields in a form or dialog, with an
+// optional line on what the group is for.
+templ FormSectionHeading(title, description string) {
+	@formSectionHeading("", title, description)
+}
+
+// FormSection titles a group of fields and ties the title and description to
+// them as an ARIA group, so screen readers announce each field with its
+// section (WAI-ARIA 1.2 group role). id must be unique on the page. Children
+// are the fields.
+templ FormSection(id, title, description string) {
+	<div class="form-section" role="group" aria-labelledby={ id + "-title" } if description != "" { aria-describedby={ id + "-description" } }>
+		@formSectionHeading(id, title, description)
+		{ children... }
+	</div>
+}
+
+templ formSectionHeading(id, title, description string) {
+	<div class="form-section-heading">
+		<h3 if id != "" { id={ id + "-title" } }>{ title }</h3>
+		if description != "" {
+			<p if id != "" { id={ id + "-description" } }>{ description }</p>
+		}
+	</div>
+}

@@ -183,3 +183,33 @@ func TestDHCPConsoleSavesAndClearsBootOverrides(t *testing.T) {
 		t.Fatalf("clear boot = %d, boot = %+v", cleared.Code, configuration.snapshot.Config.DHCP.Scopes[0].Boot)
 	}
 }
+
+// The PXE settings live in the dialog's one Advanced Options block, grouped
+// under Boot Server and Boot Files headings, not in a second collapsible.
+func TestDHCPConsoleScopeDialogGroupsBootFieldsInAdvancedOptions(t *testing.T) {
+	t.Parallel()
+	server, _, _ := newDHCPConsoleServer(t)
+	body := dhcpConsoleRequest(t, server, http.MethodGet, "/dhcp?tab=scopes", nil).Body.String()
+	for _, id := range []string{`id="dhcp-add-scope"`, `id="dhcp-scope-lan"`} {
+		start := strings.Index(body, id)
+		if start < 0 {
+			t.Fatalf("page lacks dialog %s", id)
+		}
+		dialog := body[start:]
+		dialog = dialog[:strings.Index(dialog, "</dialog>")]
+		if got := strings.Count(dialog, "<details"); got != 1 {
+			t.Errorf("%s has %d collapsibles, want only Advanced Options", id, got)
+		}
+		advanced := dialog[strings.Index(dialog, "<details"):strings.Index(dialog, "</details>")]
+		last := 0
+		for _, want := range []string{"Advanced Options", `>Boot Server</h3>`, `name="boot_next_server"`, `name="boot_server_name"`,
+			`>Boot Files</h3>`, `name="boot_file"`, `name="boot_ipxe_file"`, `name="boot_uefi_file"`, `name="boot_uefi_arm64_file"`} {
+			at := strings.Index(advanced, want)
+			if at < last {
+				t.Errorf("%s Advanced Options lacks %q after the fields before it", id, want)
+				continue
+			}
+			last = at
+		}
+	}
+}
