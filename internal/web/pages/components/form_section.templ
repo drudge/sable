@@ -1,0 +1,12 @@
+package components
+
+// FormSectionHeading titles a group of fields in a form or dialog, with an
+// optional line on what the group is for.
+templ FormSectionHeading(title, description string) {
+	<div class="form-section-heading">
+		<h3>{ title }</h3>
+		if description != "" {
+			<p>{ description }</p>
+		}
+	</div>
+}

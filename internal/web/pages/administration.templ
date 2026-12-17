@@ -285,7 +285,7 @@ templ CreateUserDialog(roles []auth.Role, readOnly bool) {
 		<div class="dialog-tab-list" role="tablist" aria-label="New user settings"><button class="dialog-tab active" type="button" role="tab" aria-selected="true" data-dialog-tab="info">User Info</button><button class="dialog-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-dialog-tab="groups">Group Membership</button></div>
 		<form class="user-dialog-content" hx-post="/ui/administration/users" hx-target="#administration-content" hx-swap="outerHTML" data-create-user-form>
 			<section class="dialog-tab-panel" role="tabpanel" data-dialog-panel="info"><div class="field-grid two"><label class="field-control"><span>Display Name</span><input name="display_name" maxlength="128" autocomplete="name"/></label><label class="field-control"><span>Username</span><input name="username" minlength="3" maxlength="64" pattern="[a-z0-9._-]+" autocomplete="off" aria-describedby="create-user-username-help create-user-username-error" required data-user-username/><small id="create-user-username-help">3–64 lowercase letters, numbers, dots, underscores, or hyphens.</small><small class="field-error" id="create-user-username-error" data-username-error hidden></small></label></div><label class="field-control"><span>Email</span><input type="email" name="email" maxlength="254" placeholder="name@example.com" autocomplete="email"/></label><div class="field-grid two" data-web-access-passwords hidden><label class="field-control"><span>Password</span><input type="password" name="password" minlength="12" maxlength="1024" autocomplete="new-password" aria-describedby="create-user-password-help create-user-password-error" disabled data-user-password/></label><label class="field-control"><span>Confirm Password</span><input type="password" name="confirm_password" minlength="12" maxlength="1024" autocomplete="new-password" disabled data-user-password-confirm/></label><p class="field-help" id="create-user-password-help">A password of at least 12 characters is required because the selected groups grant Web UI access.</p><p class="field-error field-grid-message" id="create-user-password-error" data-password-error hidden></p></div></section>
-			<section class="dialog-tab-panel" role="tabpanel" data-dialog-panel="groups" hidden><div class="form-section-heading"><h3>Group Membership</h3><p>Choose at least one group. Groups determine Web UI and API permissions.</p></div><fieldset class="group-membership-fieldset" data-group-fieldset aria-describedby="create-user-group-status create-user-group-error"><legend class="sr-only">Member of groups</legend>@RoleChecks(roles, nil)</fieldset><div class="group-access-status" id="create-user-group-status" data-group-access-status aria-live="polite"><strong>Select at least one group</strong><span>Password requirements depend on the selected group permissions.</span></div><p class="field-error" id="create-user-group-error" data-group-error hidden>Select at least one group before adding the user.</p></section>
+			<section class="dialog-tab-panel" role="tabpanel" data-dialog-panel="groups" hidden>@components.FormSectionHeading("Group Membership", "Choose at least one group. Groups determine Web UI and API permissions.")<fieldset class="group-membership-fieldset" data-group-fieldset aria-describedby="create-user-group-status create-user-group-error"><legend class="sr-only">Member of groups</legend>@RoleChecks(roles, nil)</fieldset><div class="group-access-status" id="create-user-group-status" data-group-access-status aria-live="polite"><strong>Select at least one group</strong><span>Password requirements depend on the selected group permissions.</span></div><p class="field-error" id="create-user-group-error" data-group-error hidden>Select at least one group before adding the user.</p></section>
 			<footer class="dialog-footer user-dialog-footer"><div></div><div class="user-footer-actions">@components.Button(components.ButtonProps{Label: "Cancel", Variant: components.ButtonOutline, Attrs: templ.Attributes{"data-dialog-close": true}})@components.Button(components.ButtonProps{Label: "Add User", Type: "submit", Disabled: readOnly})</div></footer>
 		</form>
 	}
@@ -351,7 +351,7 @@ templ EditUserDialog(view AdministrationPageView, user auth.ManagedUser) {
 				if userHasWebAccess(view, user) {
 					<form class="password-update-form" hx-post="/ui/administration/users/password" hx-target="#administration-content" hx-swap="outerHTML">
 						<input type="hidden" name="user_id" value={ fmt.Sprint(user.ID) }/>
-						<div class="form-section-heading"><h3>Password</h3><p>Resetting the password signs this user out everywhere.</p></div>
+						@components.FormSectionHeading("Password", "Resetting the password signs this user out everywhere.")
 						<div class="field-grid two">
 							<label class="field-control"><span>New Password</span><input type="password" name="password" minlength="12" maxlength="1024" autocomplete="new-password" required/></label>
 							<label class="field-control"><span>Confirm Password</span><input type="password" name="confirm_password" minlength="12" maxlength="1024" autocomplete="new-password" required/></label>
@@ -365,7 +365,7 @@ templ EditUserDialog(view AdministrationPageView, user auth.ManagedUser) {
 			<section class="dialog-tab-panel" role="tabpanel" data-dialog-panel="groups" hidden>
 				<form class="group-membership-form" id={ adminUserGroupsFormID(user.ID) } hx-post="/ui/administration/users/roles" hx-target="#administration-content" hx-swap="outerHTML">
 					<input type="hidden" name="user_id" value={ fmt.Sprint(user.ID) }/>
-					<div class="form-section-heading"><h3>Group Membership</h3><p>Groups determine the permissions assigned to this user.</p></div>
+					@components.FormSectionHeading("Group Membership", "Groups determine the permissions assigned to this user.")
 					<fieldset><legend class="sr-only">Member of groups</legend>@RoleChecks(view.Roles, user.Roles)</fieldset>
 				</form>
 			</section>
@@ -389,7 +389,7 @@ templ UserTokensPanel(view AdministrationPageView, user auth.ManagedUser) {
 }
 
 templ UserTokensContent(view AdministrationPageView, user auth.ManagedUser) {
-	<div class="form-section-heading"><h3>API Tokens</h3><p>Tokens owned by { user.Username }. Their access is limited by this user’s current group memberships.</p></div>
+	@components.FormSectionHeading("API Tokens", "Tokens owned by "+user.Username+". Their access is limited by this user’s current group memberships.")
 	if user.Disabled && userTokenCount(view, user.ID) > 0 {
 		<div class="user-token-warning" role="note">
 			@Icon("alert-triangle")
@@ -478,10 +478,7 @@ func apiGrantSummary(role auth.Role) string { count := 0; allZones := false; sel
 // deployment wide, so moving to SSO is something each person opts into.
 templ UserSignInPanel(view AdministrationPageView, user auth.ManagedUser) {
 	<section class="dialog-tab-panel user-signin-panel" role="tabpanel" data-dialog-panel="signin" hidden>
-		<div class="form-section-heading">
-			<h3>Sign-In Methods</h3>
-			<p>How { user.Username } gets into this console.</p>
-		</div>
+		@components.FormSectionHeading("Sign-In Methods", "How "+user.Username+" gets into this console.")
 		<div class="signin-methods">
 			<div class="signin-method-row">
 				<div>
