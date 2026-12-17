@@ -202,8 +202,8 @@ func TestDHCPConsoleScopeDialogGroupsBootFieldsInAdvancedOptions(t *testing.T) {
 		}
 		advanced := dialog[strings.Index(dialog, "<details"):strings.Index(dialog, "</details>")]
 		last := 0
-		for _, want := range []string{"Advanced Options", `<h3>Boot Server</h3>`, `name="boot_next_server"`, `name="boot_server_name"`,
-			`<h3>Boot Files</h3>`, `name="boot_file"`, `name="boot_ipxe_file"`, `name="boot_uefi_file"`, `name="boot_uefi_arm64_file"`} {
+		for _, want := range []string{"Advanced Options", `>Boot Server</h3>`, `name="boot_next_server"`, `name="boot_server_name"`,
+			`>Boot Files</h3>`, `name="boot_file"`, `name="boot_ipxe_file"`, `name="boot_uefi_file"`, `name="boot_uefi_arm64_file"`} {
 			at := strings.Index(advanced, want)
 			if at < last {
 				t.Errorf("%s Advanced Options lacks %q after the fields before it", id, want)

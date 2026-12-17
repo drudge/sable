@@ -20,3 +20,22 @@ func TestFormSectionHeadingRendersTitleAndDescription(t *testing.T) {
 		})
 	}
 }
+
+func TestFormSectionNamesItsGroup(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, description, want string
+	}{
+		{name: "with description", description: "Which file each client gets.", want: `<div class="form-section" role="group" aria-labelledby="boot-title" aria-describedby="boot-description"><div class="form-section-heading"><h3 id="boot-title">Boot Files</h3><p id="boot-description">Which file each client gets.</p></div><input></div>`},
+		{name: "title only", want: `<div class="form-section" role="group" aria-labelledby="boot-title"><div class="form-section-heading"><h3 id="boot-title">Boot Files</h3></div><input></div>`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := renderWithChildren(t, FormSection("boot", "Boot Files", test.description), "<input>"); got != test.want {
+				t.Errorf("FormSection = %s, want %s", got, test.want)
+			}
+		})
+	}
+}

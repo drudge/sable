@@ -743,7 +743,7 @@ be an HTTP URL; `uefi_file` matches x86/x64 UEFI clients (option 93
 architectures 6, 7, and 9); `uefi_arm64_file` matches ARM64 UEFI clients
 (architecture 11). Sable checks `ipxe_file` first, then option 93, and falls
 back to `file`. An empty `boot` table is left out when saved. The same fields
-are under **Network Boot (PXE)** in the scope dialog
+are under **Advanced Options** in the scope dialog
 ([Network boot](guides/dhcp.md#network-boot)).
 
 **Ranges** are inclusive pools of dynamic addresses inside the subnet, never
