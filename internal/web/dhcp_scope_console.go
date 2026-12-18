@@ -109,13 +109,14 @@ func dhcpScopeFromForm(service dhcpService, who actor, id string, add bool, requ
 		}
 	}
 	start, end := field("range_start"), field("range_end")
-	if start != "" || end != "" {
-		// The index is only a name for the refusal; dhcpProblemText drops it.
-		if err := scope.ValidateRange("dhcp.scopes[0]", start, end); err != nil {
-			return config.DHCPScope{}, refuse(http.StatusUnprocessableEntity, "%s", err)
-		}
+	nodes := service.clusterNodes()
+	if len(nodes) > 0 && (start != "" || end != "") && scope.ValidateRange("dhcp.scopes[0]", start, end) != nil {
+		// The range as typed will be refused. Leave it whole, so the save's
+		// validation names it once, with anything else that is wrong, rather
+		// than once for each node's share.
+		scope.Ranges, nodes = nil, nil
 	}
-	scope.Ranges, err = dhcpFormRanges(scope.Ranges, start, end, service.clusterNodes())
+	scope.Ranges, err = dhcpFormRanges(scope.Ranges, start, end, nodes)
 	scope.Boot = dhcpFormBoot(scope.Boot, request)
 	return scope, err
 }

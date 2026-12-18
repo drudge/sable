@@ -25,7 +25,7 @@ func TestDHCPConsoleRefusesARangeOutsideTheSubnetOnceOnCluster(t *testing.T) {
 		t.Errorf("refusal names %d problems; want 1:\n%s", got, body)
 	}
 	expectContains(t, "refusal", body, "The range&#39;s end must be inside 192.0.2.0/24")
-	if strings.Contains(body, "start") {
+	if strings.Contains(body, "range&#39;s start") {
 		t.Errorf("refusal names the range's start, which was not changed:\n%s", body)
 	}
 	if got := configuration.snapshot.Config.DHCP.Scopes[0].Ranges; len(got) != len(before) || got[0] != before[0] || got[1] != before[1] {
