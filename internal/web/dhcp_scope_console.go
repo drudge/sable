@@ -108,7 +108,14 @@ func dhcpScopeFromForm(service dhcpService, who actor, id string, add bool, requ
 			return config.DHCPScope{}, refuse(http.StatusUnprocessableEntity, "Lease time must be a duration like 24h")
 		}
 	}
-	scope.Ranges, err = dhcpFormRanges(scope.Ranges, field("range_start"), field("range_end"), service.clusterNodes())
+	start, end := field("range_start"), field("range_end")
+	if start != "" || end != "" {
+		// The index is only a name for the refusal; dhcpProblemText drops it.
+		if err := scope.ValidateRange("dhcp.scopes[0]", start, end); err != nil {
+			return config.DHCPScope{}, refuse(http.StatusUnprocessableEntity, "%s", err)
+		}
+	}
+	scope.Ranges, err = dhcpFormRanges(scope.Ranges, start, end, service.clusterNodes())
 	scope.Boot = dhcpFormBoot(scope.Boot, request)
 	return scope, err
 }
