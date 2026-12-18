@@ -258,6 +258,21 @@ func validateDHCPRanges(field string, subnet netip.Prefix, ranges []DHCPRange) (
 	return parsed, problems
 }
 
+// ValidateRange checks a range the console is about to split across the
+// cluster's nodes against the scope's subnet, naming it ranges[0] under field,
+// so a bound outside the subnet is refused once, as the operator typed it,
+// rather than once for each node's share. A subnet that doesn't parse is left
+// for Validate to report. It reads the subnet and the addresses in the form
+// Validate will see them in, so it refuses only what Validate refuses.
+func (scope DHCPScope) ValidateRange(field, start, end string) error {
+	subnet, err := netip.ParsePrefix(canonicalPrefix(scope.Subnet))
+	if err != nil || !subnet.Addr().Is4() {
+		return nil
+	}
+	_, problems := validateDHCPRanges(field, subnet, []DHCPRange{{Start: canonicalAddress(start), End: canonicalAddress(end)}})
+	return errors.Join(problems...)
+}
+
 // validateDHCPRoutes checks option 121 routes. Each router must be on-link
 // for the client (RFC 3442 §2 sends only the router's address).
 func validateDHCPRoutes(field string, subnet netip.Prefix, routes []DHCPRoute) []error {
