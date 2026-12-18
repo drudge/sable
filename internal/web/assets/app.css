@@ -4707,8 +4707,6 @@ button.insights-headline-subject:focus-visible { outline: 2px solid var(--ring);
 /* The Add and Edit Destination dialog. Six Format choices fit on one line. */
 .alert-destination-form { display: grid; gap: var(--space-4); }
 .alert-destination-body { padding: 0; }
-/* A problem arrives as a toast that floats over the dialog, so its slot takes no room. */
-.alert-destination-notice { display: contents; }
 .alert-destination-form .dialog-footer .alert-preview-button { margin-right: auto; }
 .isotope-dialog-body fieldset:is(.alert-formats, .alert-sends), fieldset.rule-set-lists { min-width: 0; margin: 0; border: 0; padding: 0; }
 .isotope-dialog-body :is(.alert-formats, .alert-sends) > legend, .rule-set-lists > legend { margin-bottom: var(--space-2); padding: 0; font-size: .8125rem; font-weight: 500; }
@@ -4752,8 +4750,12 @@ button.insights-headline-subject:focus-visible { outline: 2px solid var(--ring);
 .rule-set-note { margin: var(--space-4) 0 0; }
 .rule-set-form { display: grid; gap: var(--space-4); }
 .rule-set-body { padding: 0; }
-/* A problem arrives as a toast that floats over the dialog, so its slot takes no room. */
-.rule-set-notice, .dhcp-form-notice { display: contents; }
+/* A refused save shows its problem inline at the top of the dialog's form,
+   not as a floating toast: on a phone a toast pinned to the bottom covers
+   Save. app.js scrolls it into view. An empty slot takes no room. */
+:is(.rule-set-notice, .dhcp-form-notice, .alert-destination-notice):empty { display: none; }
+:is(.rule-set-notice, .dhcp-form-notice, .alert-destination-notice) > .toast-region { position: static; width: auto; }
+:is(.rule-set-notice, .dhcp-form-notice, .alert-destination-notice) .toast { box-shadow: none; }
 .rule-set-list-choices { max-height: 12rem; overflow-y: auto; }
 .rule-set-lists:not(.rule-set-scope) > .rule-set-list-choices { margin-top: 0; border-top: 0; padding-top: 0; }
 .rule-set-list-choices span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
