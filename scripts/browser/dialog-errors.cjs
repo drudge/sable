@@ -1,0 +1,56 @@
+const assert = require('node:assert/strict');
+const playwright = require('playwright');
+const {chromium} = playwright;
+
+// On a phone, a refused Edit Scope save shows its error inline at the top of
+// the form while the operator is down by Save. The error scrolls into view
+// and covers neither Save nor Cancel.
+(async () => {
+  const [baseURL] = process.argv.slice(2);
+  const browser = await chromium.launch({headless: true, ...(process.env.SABLE_TEST_BROWSER ? {executablePath: process.env.SABLE_TEST_BROWSER} : {})});
+  try {
+    const context = await browser.newContext({viewport: {width: 390, height: 844}});
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+
+    await page.goto(`${baseURL}/dhcp?tab=scopes`);
+    await page.getByRole('button', {name: /^Edit scope /}).first().click();
+    const dialog = page.getByRole('dialog', {name: 'Edit Scope'}).filter({visible: true});
+    await dialog.waitFor();
+    await dialog.getByLabel('Range End').fill('203.0.113.5');
+    // The operator opens Advanced Options and scrolls down the form to Save.
+    await dialog.getByText('Advanced Options').click();
+    const scrolled = await dialog.evaluate(element => {
+      const boxes = [element, ...element.querySelectorAll('*')].filter(box => box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== 'visible');
+      boxes.forEach(box => { box.scrollTop = box.scrollHeight; });
+      return boxes.length;
+    });
+    assert.ok(scrolled > 0, 'the Edit Scope form is taller than a phone screen');
+    await dialog.locator('.dialog-footer button[type="submit"]').click();
+
+    const notice = dialog.locator('.dhcp-form-notice [role="alert"]');
+    await notice.waitFor();
+    console.log(`refused: ${(await notice.textContent()).trim()}`);
+    const seen = await page.waitForFunction(element => {
+      const box = element.getBoundingClientRect();
+      if (box.height === 0) return false;
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 12));
+      return element.contains(hit);
+    }, await notice.elementHandle(), {timeout: 3000}).then(() => true, () => false);
+    assert.ok(seen, 'the refused save error is on screen');
+    const covered = await dialog.evaluate(element => {
+      const notice = element.querySelector('.dhcp-form-notice [role="alert"]').getBoundingClientRect();
+      return [...element.querySelectorAll('.dialog-footer button')].filter(button => {
+        const box = button.getBoundingClientRect();
+        return box.left < notice.right && notice.left < box.right && box.top < notice.bottom && notice.top < box.bottom;
+      }).map(button => button.textContent.trim());
+    });
+    assert.deepEqual(covered, [], 'the refused save error covers no dialog button');
+    console.log('PASS a refused Edit Scope save scrolls its error into view on a phone');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
