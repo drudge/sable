@@ -33,13 +33,22 @@ const {chromium} = playwright;
     const notice = dialog.locator('.dhcp-form-notice [role="alert"]');
     await notice.waitFor();
     console.log(`refused: ${(await notice.textContent()).trim()}`);
-    const seen = await page.waitForFunction(element => {
-      const box = element.getBoundingClientRect();
-      if (box.height === 0) return false;
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 12));
-      return element.contains(hit);
-    }, await notice.elementHandle(), {timeout: 3000}).then(() => true, () => false);
-    assert.ok(seen, 'the refused save error is on screen');
+    // Wait for the scroll to settle, then the whole card must sit inside the
+    // dialog's visible area: none of it cut off by the dialog's top edge.
+    let last = -1, still = 0;
+    while (still < 4) {
+      await page.waitForTimeout(100);
+      const now = await dialog.evaluate(element => element.scrollTop);
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
+    const box = await dialog.evaluate(element => {
+      const card = element.querySelector('.dhcp-form-notice [role="alert"]').getBoundingClientRect();
+      const top = element.getBoundingClientRect().top + element.clientTop;
+      return {cardTop: card.top, cardBottom: card.bottom, visibleTop: top, visibleBottom: top + element.clientHeight};
+    });
+    assert.ok(box.cardTop >= box.visibleTop - 1, `the refused save error's top ${(box.visibleTop - box.cardTop).toFixed(1)}px is cut off by the dialog's top edge`);
+    assert.ok(box.cardBottom <= box.visibleBottom + 1, 'the refused save error ends inside the dialog');
     const covered = await dialog.evaluate(element => {
       const notice = element.querySelector('.dhcp-form-notice [role="alert"]').getBoundingClientRect();
       return [...element.querySelectorAll('.dialog-footer button')].filter(button => {

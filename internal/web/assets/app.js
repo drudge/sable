@@ -5105,9 +5105,11 @@
 	  const swapped = typeof target === "string" ? document.querySelector(target) : target;
 	  if (!swapped?.closest?.("dialog[open]")) return;
 	  const error = swapped.matches("[role='alert']") ? swapped : swapped.querySelector("[role='alert']");
-	  if (!error?.checkVisibility()) return;
+	  if (!error || error.checkVisibility?.() === false) return;
 	  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	  error.scrollIntoView({block: "nearest", behavior: reduced ? "auto" : "smooth"});
+	  // The card animates in from below; measure its static region instead, or
+	  // the scroll stops short by the animation's offset and clips the card.
+	  (error.closest(".toast-region") ?? error).scrollIntoView({block: "nearest", behavior: reduced ? "auto" : "smooth"});
 	};
 	document.addEventListener("htmx:after:swap", revealDialogError);
 	const showQueryDetail = (row) => {
