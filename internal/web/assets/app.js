@@ -5096,6 +5096,22 @@
 	  dialog.querySelector("[data-token-owner]")?.dispatchEvent(new Event("change", {bubbles: true}));
 	  if (dialog.id === "create-user-dialog") dialog.querySelector('input[name="roles"]')?.dispatchEvent(new Event("change", {bubbles: true}));
 	};
+	// A refused save puts its error in a notice at the top of the dialog's
+	// form, while on a phone the operator is down by the Save button. Bring
+	// the error into view wherever a swap lands one inside an open dialog.
+	const revealDialogError = (event) => {
+	  // HX-Retarget leaves the target as the selector the server sent.
+	  const target = event.detail?.ctx?.target;
+	  const swapped = typeof target === "string" ? document.querySelector(target) : target;
+	  if (!swapped?.closest?.("dialog[open]")) return;
+	  const error = swapped.matches("[role='alert']") ? swapped : swapped.querySelector("[role='alert']");
+	  if (!error || error.checkVisibility?.() === false) return;
+	  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	  // The card animates in from below; measure its static region instead, or
+	  // the scroll stops short by the animation's offset and clips the card.
+	  (error.closest(".toast-region") ?? error).scrollIntoView({block: "nearest", behavior: reduced ? "auto" : "smooth"});
+	};
+	document.addEventListener("htmx:after:swap", revealDialogError);
 	const showQueryDetail = (row) => {
 	  const dialog = document.getElementById("query-detail-dialog");
 	  if (!row || !dialog) return;
