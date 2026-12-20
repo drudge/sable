@@ -8,6 +8,21 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.3] - 2026-12-19
+
+### Save errors stay in view on phones
+
+- **A refused save in a form dialog now shows at the top of the form and
+  scrolls into view.** It used to pop up at the bottom of the screen, where on
+  a phone it covered **Save** and **Cancel**. This applies to the DHCP scope,
+  reservation and import dialogs, rule sets and their schedules, alert
+  destinations and watches.
+
+### Fixes
+
+- On a cluster, a DHCP scope range outside its subnet was refused several
+  times over, sometimes naming the wrong end of the range.
+
 ## [1.11.0-beta.2] - 2026-12-17
 
 ### Tidier PXE settings in the DHCP scope dialog
