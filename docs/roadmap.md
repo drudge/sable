@@ -24,6 +24,9 @@ behavior come before a broader administrative or plugin surface.
 - Local overrides, domain blocking and allowed rules, client bypasses, and
   scheduled HTTP(S) block-list subscriptions with transactional refresh,
   per-source health, and exponential retry backoff
+- Per-device blocking through rule sets: devices grouped by hardware address,
+  app blocking from a built-in catalog, a No Blocking set, and weekly schedules
+  such as bedtime with Skip, Delay, and End Now overrides
 
 ### Authoritative DNS
 
@@ -41,6 +44,19 @@ behavior come before a broader administrative or plugin surface.
   SQLite/PostgreSQL storage, retained revisions, visual change inspection, and
   rollback to an earlier zone revision
 
+### Network services
+
+- A DHCPv4 server (RFC 2131) with scopes, reservations, device names published
+  into a served zone, ping and neighbor-table conflict checks, and relay
+  support for networks Sable isn't attached to
+- Network boot with boot files chosen by client architecture (BIOS, UEFI x64,
+  ARM64) and iPXE chaining
+- Cluster DHCP: each node leases from its own slice of every scope, leases
+  shared over the cluster heartbeat, and take-over of an offline node's
+  ranges, folded into promotion when the primary is lost
+- Reservation import from dnsmasq and Pi-hole, and zone import from Windows DNS
+  exports
+
 ### Operations, identity, and observability
 
 - Strict TOML configuration, transactional file and Settings UI updates,
@@ -54,6 +70,14 @@ behavior come before a broader administrative or plugin surface.
 - Non-blocking retained query logs with cursor pagination, minute rollups,
   selected-range rankings, and bounded explanations of the policy, cache,
   resolver, route, and DNSSEC path taken by each query
+- Insights findings computed on the server from fixed rules: new and quiet
+  devices, new apps and destinations, remote-access tools, devices not using
+  Sable, scheduled check-ins, and block-list overlap, each with its evidence
+- Alerts to ntfy, Pushover, Slack, Discord, webhooks, and browser
+  notifications, plus domain watches
+- An MCP server at `/mcp` for AI assistants, scoped by API token groups and
+  going through the same validation, audit, and zone history as the console
+- Passkey sign-in, including ML-DSA passkeys
 - Prometheus health and performance metrics, including DNS latency histograms
   partitioned by bounded source, protocol, cache, and response-code labels
 - A server-rendered templ and htmx 4 console with embedded fingerprinted,
@@ -68,6 +92,10 @@ behavior come before a broader administrative or plugin surface.
 - Durable primary/replica identity, short-lived single-use enrollment, signed
   monotonically numbered generations, manual promotion, and real-time per-node
   synchronization status
+- Post-quantum cluster trust: ML-DSA peer certificates beside ECDSA ones for
+  browsers, hybrid Ed25519 and ML-DSA heartbeat signatures, and a one-click
+  upgrade once every member supports it
+- Per-node forwarder statistics in each node's drawer
 - Content-addressed configuration, zone, authorization, policy, and secret
   snapshots with apply-before-commit replica activation and replicated token
   revocation
