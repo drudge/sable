@@ -1,0 +1,23 @@
+{
+  "rows": [
+    {
+      "uuid": "87e83c4c-61dd-4868-9342-103f1293f48e",
+      "host": "reserved-client",
+      "domain": "",
+      "local": "0",
+      "ip": "10.99.0.50",
+      "cnames": "",
+      "client_id": "",
+      "hwaddr": "52:54:00:00:10:02",
+      "lease_time": "",
+      "ignore": "0",
+      "set_tag": "",
+      "descr": "static reservation for fixture",
+      "comments": "",
+      "aliases": ""
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

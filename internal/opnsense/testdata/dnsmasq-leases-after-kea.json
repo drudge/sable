@@ -1,0 +1,38 @@
+{
+  "total": 2,
+  "rowCount": 2,
+  "current": 1,
+  "rows": [
+    {
+      "expire": 1797996707,
+      "hwaddr": "52:54:00:00:10:02",
+      "iaid": "",
+      "address": "10.99.0.50",
+      "hostname": "reserved-client",
+      "client_id": "01:52:54:00:00:10:02",
+      "if": "vtnet2",
+      "if_descr": "OPT1",
+      "if_name": "opt1",
+      "mac_info": "",
+      "is_reserved": [
+        "hwaddr"
+      ]
+    },
+    {
+      "expire": 1797996643,
+      "hwaddr": "52:54:00:00:10:01",
+      "iaid": "",
+      "address": "10.99.0.119",
+      "hostname": "test-client",
+      "client_id": "01:52:54:00:00:10:01",
+      "if": "vtnet2",
+      "if_descr": "OPT1",
+      "if_name": "opt1",
+      "mac_info": "",
+      "is_reserved": []
+    }
+  ],
+  "interfaces": {
+    "opt1": "OPT1"
+  }
+}
