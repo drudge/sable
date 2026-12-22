@@ -211,6 +211,41 @@ func TestDHCPConsoleKeepsAGapInHandSetRangesOnCluster(t *testing.T) {
 	}
 }
 
+// The dialog reads an IPv4-mapped bound (RFC 4291, section 2.5.5.2) as the
+// IPv4 address it holds: the same range keeps a takeover, and an edge moves
+// within hand-set ranges, as when it's typed as plain IPv4.
+func TestDHCPConsoleReadsMappedRangeBoundsOnCluster(t *testing.T) {
+	t.Parallel()
+	nodes := []cluster.Node{{ID: "node-a", Name: "ns1"}, {ID: "node-b", Name: "ns2"}}
+	takenOver := []config.DHCPRange{
+		{Start: "192.0.2.100", End: "192.0.2.150", Node: "node-a"},
+		{Start: "192.0.2.151", End: "192.0.2.200", Node: "node-a"}}
+	for name, test := range map[string]struct {
+		ranges     []config.DHCPRange
+		start, end string
+		want       []config.DHCPRange
+	}{
+		"same range after a takeover": {takenOver, "::ffff:192.0.2.100", "::ffff:192.0.2.200", takenOver},
+		"only the end mapped":         {takenOver, "192.0.2.100", "::ffff:c000:2c8", takenOver},
+		"edge moved beside a gap": {
+			[]config.DHCPRange{
+				{Start: "192.0.2.100", End: "192.0.2.109", Node: "node-a"},
+				{Start: "192.0.2.120", End: "192.0.2.129", Node: "node-b"}},
+			"::ffff:192.0.2.100", "::ffff:192.0.2.138",
+			[]config.DHCPRange{
+				{Start: "192.0.2.100", End: "192.0.2.109", Node: "node-a"},
+				{Start: "192.0.2.120", End: "192.0.2.138", Node: "node-b"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := dhcpFormRanges(test.ranges, test.start, test.end, nodes)
+			if err != nil || !slices.Equal(got, test.want) {
+				t.Fatalf("dhcpFormRanges(%s, %s) = %v, %v; want %v", test.start, test.end, got, err, test.want)
+			}
+		})
+	}
+}
+
 // A takeover writes new settings and leaves the ones the running server
 // holds alone, so the reload sees the moved ranges and serves them.
 func TestDHCPTakeOverLeavesTheSettingsInUseAlone(t *testing.T) {
