@@ -192,8 +192,8 @@ func (form *settingsForm) parseCache(request *http.Request) error {
 		return err
 	}
 	staleMaxWaitMS, err := strconv.ParseInt(strings.TrimSpace(request.FormValue("cache_stale_max_wait_ms")), 10, 64)
-	if err != nil || staleMaxWaitMS < 1 || staleMaxWaitMS > 60_000 {
-		return errors.New("Stale max wait must be between 1 and 60000 milliseconds.")
+	if err != nil || staleMaxWaitMS < 0 || staleMaxWaitMS > 60_000 {
+		return errors.New("Stale max wait must be between 0 and 60000 milliseconds.")
 	}
 	form.cacheStaleMaxWait = time.Duration(staleMaxWaitMS) * time.Millisecond
 	if form.cachePrefetchMinimumTTL, err = parseUint32Setting(request.FormValue("cache_prefetch_minimum_ttl"), "prefetch eligibility TTL", true); err != nil {

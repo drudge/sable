@@ -400,6 +400,13 @@ func (service *Service) CreateAPIToken(
 				return "", time.Time{}, errors.New("token groups must belong to the token owner")
 			}
 		}
+		// The secret comes back to the caller, so a token made for someone
+		// else is the caller's own access with that person's name on it.
+		if ownerID != principal.UserID {
+			if err := requireRolesHeld(ctx, store, principal, groups); err != nil {
+				return "", time.Time{}, err
+			}
+		}
 	}
 	if expiration.Lifetime < 0 || (expiration.Never && expiration.Lifetime != 0) {
 		return "", time.Time{}, errors.New("token expiration must be positive or never")

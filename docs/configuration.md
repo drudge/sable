@@ -211,7 +211,7 @@ cache_maximum_ttl = 604800
 cache_negative_ttl = 300
 cache_failure_ttl = 10
 save_cache = false
-serve_stale = false
+serve_stale = true
 cache_stale_ttl = 259200
 cache_stale_answer_ttl = 30
 cache_stale_reset_ttl = 30
@@ -262,14 +262,17 @@ Sable clamps positive response TTLs to `cache_minimum_ttl` and
 other negative answers are held: RFC 2308 puts that lifetime in the zone's own
 SOA record, so a zone asking to be forgotten sooner is honoured and only a zone
 asking for longer is capped. `cache_failure_ttl` controls short-lived SERVFAIL
-caching and may be set to `0` to disable failure caching. When `serve_stale` is enabled, expired
-successful and negative responses remain eligible for `cache_stale_ttl`
-seconds and are returned only after live upstream resolution fails. Stale
-answers are returned with `cache_stale_answer_ttl`; `cache_stale_reset_ttl`
-prevents an unavailable upstream from being retried for every client query.
-When stale data exists, `cache_stale_max_wait` bounds how long a client waits
-for live resolution before Sable returns stale and lets the refresh finish in
-the background.
+caching and may be set to `0` to disable failure caching. `serve_stale` is on
+by default (RFC 8767): expired successful and negative responses remain
+eligible for `cache_stale_ttl` seconds and are returned when live resolution
+fails or is slow. Stale answers are returned with `cache_stale_answer_ttl`;
+`cache_stale_reset_ttl` prevents an unavailable upstream from being retried
+for every client query. When stale data exists, `cache_stale_max_wait` bounds
+how long a client waits for live resolution before Sable returns stale and
+lets the refresh finish in the background. Set it to `0` for optimistic
+answers: an expired answer goes out at once and the refresh replaces it for
+the next client, which keeps names that were looked up recently fast at the
+cost of serving an answer up to `cache_stale_answer_ttl` seconds out of date.
 
 With `save_cache = true`, Sable writes fresh and stale-eligible entries to the
 configured SQLite or PostgreSQL backend during controlled shutdown and restores
@@ -1512,7 +1515,14 @@ API token hashes, and the key that opens every DNSSEC private key, neither is
 implied by `settings.write`, and only Administrator and API Administrator hold
 them by default. See the [backup guide](backup.md). Sable
 refuses any group, status, or deletion change that would
-leave no active administrator. Disabling an account or resetting its password
+leave no active administrator.
+
+`users.write` manages accounts and groups within the holder's own access. A
+holder can't grant a permission, surface, or zone they don't hold themselves,
+whether by editing a group, making one, or putting someone in it. They also
+can't manage an account or group that has access they lack: no password reset,
+group change, profile edit, disable, delete, or token for it. Only someone with
+every grant, such as an Administrator, can manage administrators. Disabling an account or resetting its password
 revokes its active sessions.
 
 API tokens do not carry independent scope strings. A token selects one or more

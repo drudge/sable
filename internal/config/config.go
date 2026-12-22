@@ -604,6 +604,7 @@ func Defaults() Config {
 			CacheMaximumTTL:          defaultCacheMaximumTTL,
 			CacheNegativeTTL:         defaultCacheNegativeTTL,
 			CacheFailureTTL:          defaultCacheFailureTTL,
+			ServeStale:               true,
 			CacheStaleTTL:            defaultCacheStaleTTL,
 			CacheStaleAnswerTTL:      defaultCacheStaleAnswerTTL,
 			CacheStaleResetTTL:       defaultCacheStaleResetTTL,
@@ -944,8 +945,8 @@ func (settings Resolver) validateCache() []error {
 	if settings.ServeStale && settings.CacheStaleResetTTL == 0 {
 		validationErrors = append(validationErrors, errors.New("resolver.cache_stale_reset_ttl must be positive when serve_stale is enabled"))
 	}
-	if settings.ServeStale && settings.CacheStaleMaxWait.Duration <= 0 {
-		validationErrors = append(validationErrors, errors.New("resolver.cache_stale_max_wait must be positive when serve_stale is enabled"))
+	if settings.CacheStaleMaxWait.Duration < 0 {
+		validationErrors = append(validationErrors, errors.New("resolver.cache_stale_max_wait must not be negative"))
 	}
 	if settings.CachePrefetchSample.Duration <= 0 || settings.CachePrefetchSample.Duration > 24*time.Hour {
 		validationErrors = append(validationErrors, errors.New("resolver.cache_prefetch_sample_interval must be between 1ns and 24h"))

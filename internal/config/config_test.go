@@ -149,6 +149,25 @@ func TestDecodeAppliesResolverRetryDefaultsAndValidates(t *testing.T) {
 	}
 }
 
+func TestDecodeServesStaleByDefaultAndAllowsZeroWait(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := Decode(strings.NewReader("[resolver]\nmode = \"forward\"\n"))
+	if err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+	if !loaded.Resolver.ServeStale || loaded.Resolver.CacheStaleMaxWait.Duration != defaultCacheStaleMaxWait {
+		t.Fatalf("serve stale = %v, max wait = %v; want true, %v", loaded.Resolver.ServeStale, loaded.Resolver.CacheStaleMaxWait.Duration, defaultCacheStaleMaxWait)
+	}
+	optimistic, err := Decode(strings.NewReader("[resolver]\ncache_stale_max_wait = \"0s\"\n"))
+	if err != nil || optimistic.Resolver.CacheStaleMaxWait.Duration != 0 {
+		t.Fatalf("cache_stale_max_wait = 0 gave %v, %v; want 0, nil", optimistic.Resolver.CacheStaleMaxWait.Duration, err)
+	}
+	if _, err := Decode(strings.NewReader("[resolver]\ncache_stale_max_wait = \"-1s\"\n")); err == nil || !strings.Contains(err.Error(), "resolver.cache_stale_max_wait") {
+		t.Fatalf("negative cache_stale_max_wait error = %v, want a resolver.cache_stale_max_wait validation error", err)
+	}
+}
+
 func TestDecodeValidatesDNSSECResolverPolicy(t *testing.T) {
 	t.Parallel()
 	loaded, err := Decode(strings.NewReader(`
