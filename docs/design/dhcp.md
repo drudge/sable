@@ -112,8 +112,8 @@ a host-network container. The namespace spike covers the protocol. This check co
 
 - A scope has a `domain`. A lease's name is `<label>.<domain>`. The client never picks the zone.
 - The label comes from, in order: the reservation's name, the first label of the FQDN option, and
-  the host name option. It is cleaned to one valid label with `unifi.SanitizeLabel`
-  (`internal/unifi/naming.go:29`), moved to a shared package.
+  the host name option. It is cleaned to one valid label with `routers.SanitizeLabel`
+  (`internal/routers/naming.go`).
 - **A reservation with a name always publishes A and PTR**, with or without a live lease. It's
   configuration, so it's the same on every node.
 - A dynamic lease's name is published while the lease is active and removed on release or expiry.

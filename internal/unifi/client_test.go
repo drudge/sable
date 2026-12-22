@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/drudge/sable/internal/routers"
 )
 
 const (
@@ -120,7 +122,7 @@ func TestInventoryPrefersReservationOverActiveLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
 	}
-	var printer Host
+	var printer routers.Host
 	for _, host := range inventory.Hosts {
 		if host.MAC == "aa:bb:cc:dd:ee:01" {
 			printer = host
@@ -145,7 +147,7 @@ func TestInventoryFiltersObservedIPv6(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
 	}
-	byMAC := make(map[string]Host, len(inventory.Hosts))
+	byMAC := make(map[string]routers.Host, len(inventory.Hosts))
 	for _, host := range inventory.Hosts {
 		byMAC[host.MAC] = host
 	}
@@ -170,12 +172,12 @@ func TestInventoryReadsGearApartFromHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
 	}
-	want := []Host{
+	want := []routers.Host{
 		{MAC: "aa:bb:cc:00:00:01", Hostname: "Office AP", Address: netip.MustParseAddr("192.168.1.2"), Kind: "access point"},
 		{MAC: "aa:bb:cc:00:00:04", Hostname: "UPS Tower", Address: netip.MustParseAddr("192.168.1.4"), Kind: "ups"},
 		{MAC: "aa:bb:cc:00:00:05", Hostname: "Home", Address: netip.MustParseAddr("192.168.1.1"), Kind: "gateway"},
 	}
-	if !slices.EqualFunc(inventory.Gear, want, func(left, right Host) bool {
+	if !slices.EqualFunc(inventory.Gear, want, func(left, right routers.Host) bool {
 		return left.MAC == right.MAC && left.Hostname == right.Hostname && left.Address == right.Address && left.Kind == right.Kind
 	}) {
 		t.Fatalf("gear = %+v, want %+v", inventory.Gear, want)
@@ -256,7 +258,7 @@ func TestInventoryReportsUnauthorized(t *testing.T) {
 
 	_, err := newTestClient(t, server, Credentials{APIKey: "wrong-key"}).Inventory(t.Context())
 	if !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("Inventory error = %v, want ErrUnauthorized", err)
+		t.Fatalf("routers.Inventory error = %v, want ErrUnauthorized", err)
 	}
 }
 
@@ -273,7 +275,7 @@ func TestInventoryDoesNotRetryLoginForever(t *testing.T) {
 
 	client := newTestClient(t, server, Credentials{Username: "admin", Password: "bad"})
 	if _, err := client.Inventory(t.Context()); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("Inventory error = %v, want ErrUnauthorized", err)
+		t.Fatalf("routers.Inventory error = %v, want ErrUnauthorized", err)
 	}
 	if logins.Load() != 1 {
 		t.Fatalf("logged in %d times, want exactly 1", logins.Load())
@@ -393,7 +395,7 @@ func TestUniFiDriveClientsAreStorage(t *testing.T) {
 		t.Fatalf("active UNAS = %+v", active)
 	}
 	reserved, _ := clientPayload{MAC: "a4:f8:ff:7e:1f:aa", Name: "Home-UNAS-4", FixedIP: "192.168.1.14", UseFixedIP: true}.host("192.168.1.14", true)
-	merged := mergeHosts([]Host{reserved}, []Host{active})
+	merged := routers.MergeHosts([]routers.Host{reserved}, []routers.Host{active})
 	if len(merged) != 1 || !merged[0].Reserved || merged[0].DeviceType() != "storage" {
 		t.Fatalf("merged = %+v", merged)
 	}
@@ -444,7 +446,7 @@ func TestInventoryReadsStationsWithTraffic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
 	}
-	byMAC := make(map[string]Station, len(inventory.Stations))
+	byMAC := make(map[string]routers.Station, len(inventory.Stations))
 	for _, station := range inventory.Stations {
 		byMAC[station.MAC] = station
 	}
@@ -490,7 +492,7 @@ func TestNetworksReadHandedOutDNS(t *testing.T) {
 	if !known || !slices.Equal(servers, want) {
 		t.Fatalf("IoT network hands out %v (known %t), want %v", servers, known, want)
 	}
-	if _, known := (Network{Gateway: netip.MustParseAddr("10.0.0.1")}).HandedOutDNS(); known {
+	if _, known := (routers.Network{Gateway: netip.MustParseAddr("10.0.0.1")}).HandedOutDNS(); known {
 		t.Fatal("a network whose DHCP the controller does not run claims to know its DNS servers")
 	}
 }
@@ -501,7 +503,7 @@ func TestNetworksReadHandedOutDNS(t *testing.T) {
 // address is free, or whose own device is connected, stays.
 func TestConnectedDevicesDisplaceStaleReservations(t *testing.T) {
 	t.Parallel()
-	reserve := func(mac, name, address string) Host {
+	reserve := func(mac, name, address string) routers.Host {
 		host, _ := clientPayload{MAC: mac, Hostname: name, FixedIP: address, UseFixedIP: true}.host(address, true)
 		return host
 	}
@@ -516,7 +518,7 @@ func TestConnectedDevicesDisplaceStaleReservations(t *testing.T) {
 		{MAC: "bc:24:11:14:31:8a", IP: "10.0.7.201"},
 		{MAC: "aa:bb:cc:00:00:01", IP: "10.0.7.11"},
 	})
-	hosts := withoutDisplacedReservations(mergeHosts([]Host{retired, idle, moved}, []Host{current}), connected)
+	hosts := routers.WithoutDisplacedReservations(routers.MergeHosts([]routers.Host{retired, idle, moved}, []routers.Host{current}), connected)
 	var names []string
 	for _, host := range hosts {
 		names = append(names, host.Hostname+"@"+host.Address.String())

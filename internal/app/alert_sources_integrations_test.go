@@ -9,7 +9,7 @@ import (
 	"github.com/drudge/sable/internal/alerts"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dynamicdns"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/update"
 )
 
@@ -19,9 +19,9 @@ func (configuration integrationAlertTestConfiguration) Current() config.Snapshot
 	return config.Snapshot{Config: configuration.configuration}
 }
 
-type fakeUniFiStatus unifi.Status
+type fakeUniFiStatus routers.Status
 
-func (status fakeUniFiStatus) Status() unifi.Status { return unifi.Status(status) }
+func (status fakeUniFiStatus) Status() routers.Status { return routers.Status(status) }
 
 type fakeDynamicDNSStatus dynamicdns.Status
 
@@ -57,36 +57,36 @@ func TestUniFiAlertSourceReportsASyncThatKeepsFailing(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		controllerURL string
-		status        unifi.Status
+		status        routers.Status
 		want          []alerts.Alert
 	}{
 		{
 			name:   "two failures in a row stay quiet",
-			status: unifi.Status{Enabled: true, ConsecutiveFailures: 2, LastError: "controller unreachable", LastAttempt: lastAttempt, LastSuccess: lastSuccess},
+			status: routers.Status{Enabled: true, ConsecutiveFailures: 2, LastError: "controller unreachable", LastAttempt: lastAttempt, LastSuccess: lastSuccess},
 		},
 		{
 			name:   "three failures in a row alert with the last error and success",
-			status: unifi.Status{Enabled: true, ConsecutiveFailures: 3, LastError: "controller unreachable", LastAttempt: lastAttempt, LastSuccess: lastSuccess},
+			status: routers.Status{Enabled: true, ConsecutiveFailures: 3, LastError: "controller unreachable", LastAttempt: lastAttempt, LastSuccess: lastSuccess},
 			want:   []alerts.Alert{failing},
 		},
 		{
 			name:   "a controller that never answered says so",
-			status: unifi.Status{Enabled: true, ConsecutiveFailures: 3, LastError: "controller unreachable", LastAttempt: lastAttempt},
+			status: routers.Status{Enabled: true, ConsecutiveFailures: 3, LastError: "controller unreachable", LastAttempt: lastAttempt},
 			want:   []alerts.Alert{neverWorked},
 		},
 		{
 			name:          "a controller address without a host is named plainly",
 			controllerURL: "not a URL",
-			status:        unifi.Status{Enabled: true, ConsecutiveFailures: 3, LastError: "controller unreachable", LastAttempt: lastAttempt, LastSuccess: lastSuccess},
+			status:        routers.Status{Enabled: true, ConsecutiveFailures: 3, LastError: "controller unreachable", LastAttempt: lastAttempt, LastSuccess: lastSuccess},
 			want:          []alerts.Alert{unnamed},
 		},
 		{
 			name:   "a paused integration stays quiet",
-			status: unifi.Status{ConsecutiveFailures: 5, LastError: "controller unreachable", LastAttempt: lastAttempt},
+			status: routers.Status{ConsecutiveFailures: 5, LastError: "controller unreachable", LastAttempt: lastAttempt},
 		},
 		{
 			name:   "a sync that works again clears the alert",
-			status: unifi.Status{Enabled: true, LastAttempt: lastAttempt, LastSuccess: lastAttempt},
+			status: routers.Status{Enabled: true, LastAttempt: lastAttempt, LastSuccess: lastAttempt},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

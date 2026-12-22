@@ -57,7 +57,7 @@ func unifiFixture(controllerURL string) config.UniFi {
 		if network.Zone == "" {
 			continue
 		}
-		settings.Networks = append(settings.Networks, config.UniFiNetwork{
+		settings.Networks = append(settings.Networks, config.RouterNetwork{
 			ID:               network.ID,
 			Name:             network.Name,
 			Zone:             network.Zone,
@@ -73,7 +73,7 @@ func unifiFixture(controllerURL string) config.UniFi {
 // ruleSetsFixture gives the warehouse floor, the IoT gear, and guests their
 // own blocking, which the Rule Sets tab shows.
 var ruleSetsFixture = []config.RuleSet{
-	{Name: "Guests", Lists: []string{"OISD Big"}, Domains: []string{"bittorrent.com"}},
+	{Name: "Guests", Lists: []string{"OISD Big"}, Domains: []string{"bittorrent.com"}, Apps: []string{"tiktok"}, RestrictedApps: []string{"google-search", "youtube"}},
 	{Name: "IoT", Lists: []string{"Steven Black Unified"}, AllowedDomains: []string{"*.ubnt.com"}},
 	{Name: config.NoBlockingRuleSetName, Off: true},
 	{Name: "Warehouse", Lists: []string{"AdGuard DNS Filter", "OISD Big"}, Domains: []string{"espn.com"}, Apps: []string{"netflix", "tiktok", "youtube"}},

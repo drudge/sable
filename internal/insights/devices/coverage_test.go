@@ -10,15 +10,15 @@ import (
 
 	"github.com/drudge/sable/internal/insights"
 	"github.com/drudge/sable/internal/querylog"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 var coverageNow = time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
 
 // coverageStation is a station connected for two days whose counter grew
 // every hour of the last day, with its hourly readings.
-func coverageStation(mac, name, network, address string, ipv6 ...string) (unifi.Station, []unifi.TrafficSample) {
-	station := unifi.Station{
+func coverageStation(mac, name, network, address string, ipv6 ...string) (routers.Station, []routers.TrafficSample) {
+	station := routers.Station{
 		MAC: mac, Name: name, NetworkID: network, Address: netip.MustParseAddr(address),
 		Uptime: 48 * time.Hour, Bytes: 500_000_000, LastSeen: coverageNow,
 	}
@@ -26,9 +26,9 @@ func coverageStation(mac, name, network, address string, ipv6 ...string) (unifi.
 		station.IPv6 = append(station.IPv6, netip.MustParseAddr(value))
 	}
 	connected := station.ConnectedAt(coverageNow)
-	samples := make([]unifi.TrafficSample, 0, 26)
+	samples := make([]routers.TrafficSample, 0, 26)
 	for hour := 26; hour >= 1; hour-- {
-		samples = append(samples, unifi.TrafficSample{
+		samples = append(samples, routers.TrafficSample{
 			ReadAt: coverageNow.Add(-time.Duration(hour) * time.Hour), ConnectedAt: connected,
 			Bytes: station.Bytes - uint64(hour)*10_000_000,
 		})
@@ -38,8 +38,8 @@ func coverageStation(mac, name, network, address string, ipv6 ...string) (unifi.
 
 // coverageNetwork is a network whose DHCP hands out the given servers, or its
 // gateway when there are none.
-func coverageNetwork(id, name, gateway string, dns ...string) unifi.Network {
-	network := unifi.Network{ID: id, Name: name, Gateway: netip.MustParseAddr(gateway), DHCP: true}
+func coverageNetwork(id, name, gateway string, dns ...string) routers.Network {
+	network := routers.Network{ID: id, Name: name, Gateway: netip.MustParseAddr(gateway), DHCP: true}
 	for _, server := range dns {
 		network.DHCPDNS = append(network.DHCPDNS, netip.MustParseAddr(server))
 	}
@@ -52,10 +52,10 @@ type coverageCase struct {
 
 func newCoverageCase() *coverageCase {
 	return &coverageCase{input: CoverageInput{
-		Reading: unifi.Reading{
+		Reading: routers.Reading{
 			ReadAt:  coverageNow.Add(-time.Minute),
-			Traffic: map[string][]unifi.TrafficSample{},
-			Networks: []unifi.Network{
+			Traffic: map[string][]routers.TrafficSample{},
+			Networks: []routers.Network{
 				coverageNetwork("net-lan", "Default", "10.0.0.1", "10.0.0.53"),
 				coverageNetwork("net-iot", "IoT", "10.0.30.1", "10.0.0.53"),
 			},
@@ -66,7 +66,7 @@ func newCoverageCase() *coverageCase {
 	}}
 }
 
-func (test *coverageCase) add(station unifi.Station, samples []unifi.TrafficSample) {
+func (test *coverageCase) add(station routers.Station, samples []routers.TrafficSample) {
 	test.input.Reading.Stations = append(test.input.Reading.Stations, station)
 	test.input.Reading.Traffic[station.MAC] = samples
 }
@@ -167,7 +167,7 @@ func TestFindSilentNeedsAWholeWindowOfTraffic(t *testing.T) {
 // reported instead. A gateway that asks Sable nothing is a way around it.
 func TestGatewayForwardingIsReportedInsteadOfItsDevices(t *testing.T) {
 	test := newCoverageCase()
-	test.input.Reading.Networks = []unifi.Network{
+	test.input.Reading.Networks = []routers.Network{
 		coverageNetwork("net-lan", "Default", "10.0.0.1", "10.0.0.53", "10.0.0.1"),
 		coverageNetwork("net-iot", "IoT", "10.0.30.1"),
 	}

@@ -48,7 +48,7 @@ func TestClusterStateReplicatesRuntimeConfigurationAndZones(t *testing.T) {
 		Enabled: true, ControllerURL: "https://unifi.example.test", Site: "default",
 		Interval: config.Duration{Duration: 5 * time.Minute},
 		Sources:  []string{"reservations", "active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-1", Name: "LAN", Zone: "example.test", TTL: 300, Enabled: true,
 		}},
 	}
@@ -200,7 +200,7 @@ func TestClusterStateReplicationIsIdleWhenNothingChanged(t *testing.T) {
 	sourceConfiguration.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://unifi.example.test/", Site: "",
 		Sources: []string{"active", "Reservations", "active"},
-		Networks: []config.UniFiNetwork{
+		Networks: []config.RouterNetwork{
 			{ID: "net-2", Name: "IoT", Zone: "iot.example.test.", Enabled: true},
 			{ID: "net-1", Name: "LAN", Zone: "example.test", Enabled: true},
 		},

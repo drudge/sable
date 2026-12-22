@@ -1392,7 +1392,7 @@ button.top-stats-row { width: 100%; border-width: 0 0 1px; background: none; col
 .notification-badge > .nav-icon { width: 1.75rem; height: 1.75rem; }
 .notification-copy { min-width: 0; }
 .notification-copy > strong { display: block; font-size: .875rem; font-weight: 600; line-height: 1.4; }
-.notification-copy > p { margin: .4rem 0 0; color: var(--muted-foreground); font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
+.notification-copy > p { margin: .4rem 0 0; color: var(--muted-foreground); font-size: .75rem; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .notification-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; margin-top: var(--space-3); padding-right: 2.75rem; }
 .notification-actions > form { margin: 0; }
 .notification-actions .button { display: inline-flex; align-items: center; gap: .35rem; }
@@ -4834,7 +4834,18 @@ input[type="checkbox"]:not([role="switch"], .switch > input):checked::after { po
 input[type="checkbox"]:not([role="switch"], .switch > input):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 input[type="checkbox"]:not([role="switch"], .switch > input):disabled { cursor: not-allowed; opacity: .5; }
 .query-detail-answer > .rule-set-apps-actions { display: flex; }
-.rule-set-app-row { grid-template-columns: 1.75rem minmax(0, 1fr) auto; }
+.rule-set-app-row { grid-template-columns: 1.75rem minmax(0, 1fr) auto auto; }
+.rule-set-app-state-menu { position: relative; }
+.rule-set-app-list:has(.rule-set-app-state-menu[open]) { overflow: visible; }
+.rule-set-app-row .rule-set-app-state, .rule-set-app-row .rule-set-app-state.button { height: auto; min-height: 0; gap: .3rem; border: 0; padding: .2rem .6rem; font-size: .72rem; font-weight: 600; line-height: 1.4; }
+.rule-set-app-row .rule-set-app-state.button { padding-right: .5rem; }
+.rule-set-app-state-menu > summary.button .styled-select-chevron { width: .38rem; height: .38rem; flex-basis: .38rem; border-width: 0 1.5px 1.5px 0; transform: translateY(-.1rem) rotate(45deg); }
+.rule-set-app-state-menu > summary.button.blocked { background: color-mix(in srgb, var(--destructive) 14%, transparent); color: var(--destructive); }
+.rule-set-app-state-menu > summary.button.restricted { background: rgb(245 158 11 / .13); color: var(--warning-strong); }
+.rule-set-app-state-menu > div { position: absolute; top: calc(100% + .35rem); right: 0; z-index: 50; display: grid; min-width: 9rem; overflow: hidden; border: 1px solid var(--border); border-radius: .5rem; background: var(--popover, var(--card)); color: var(--popover-foreground, var(--foreground)); padding: .3rem; box-shadow: 0 1rem 2.5rem rgb(0 0 0 / .48), 0 .2rem .5rem rgb(0 0 0 / .28); }
+.rule-set-app-state-menu > div button { min-height: 2rem; border: 0; border-radius: .35rem; background: transparent; padding: 0 .65rem; color: inherit; font-size: .8125rem; text-align: left; white-space: nowrap; }
+.rule-set-app-state-menu > div button:hover, .rule-set-app-state-menu > div button[aria-pressed="true"] { background: var(--muted); }
+.rule-set-app-state-menu > div button[aria-pressed="true"] { font-weight: 600; }
 .rule-set-app-row > .app-icon { width: 1.75rem; height: 1.75rem; flex-basis: 1.75rem; }
 .rule-set-app-row .rule-set-device-name small { font-family: inherit; }
 /* The app picker fills a rule set's panel: a search, then each category's

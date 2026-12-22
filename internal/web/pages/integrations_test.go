@@ -78,9 +78,9 @@ func TestIntegrationSetupLaunchersAreMarkedPrimaryOnly(t *testing.T) {
 		{"single sign-on, configured", func() string {
 			return render(t, SSOCard(SSOAppView{CanManage: true, Configured: true, Enabled: true, Issuer: "https://id.example.test"}))
 		}, "setup=sso"},
-		{"unifi, not set up", func() string { return render(t, UniFiCard(UniFiAppView{Available: true})) }, "setup=unifi"},
+		{"unifi, not set up", func() string { return render(t, RouterCard(RouterAppView{Kind: UniFiRouter, Available: true})) }, "setup=unifi"},
 		{"unifi, configured", func() string {
-			return render(t, UniFiCard(UniFiAppView{Available: true, Configured: true, ControllerURL: "https://unifi.example.test"}))
+			return render(t, RouterCard(RouterAppView{Kind: UniFiRouter, Available: true, Configured: true, URL: "https://unifi.example.test"}))
 		}, "setup=unifi"},
 	}
 	for _, test := range tests {
@@ -102,7 +102,7 @@ func TestIntegrationSetupLaunchersAreMarkedPrimaryOnly(t *testing.T) {
 func TestIntegrationRemoveButtonsAreMarkedPrimaryOnly(t *testing.T) {
 	for name, html := range map[string]string{
 		"single sign-on": render(t, SSOCard(SSOAppView{CanManage: true, Configured: true, Enabled: true})),
-		"unifi":          render(t, UniFiCard(UniFiAppView{Available: true, Configured: true, ControllerURL: "https://unifi.example.test"})),
+		"unifi":          render(t, RouterCard(RouterAppView{Kind: UniFiRouter, Available: true, Configured: true, URL: "https://unifi.example.test"})),
 	} {
 		buttons := openingTags(html, "<button ", "-dialog\"")
 		if len(buttons) == 0 {
@@ -376,8 +376,10 @@ func openingTags(html, kind, needle string) []string {
 // The integration cards are in alphabetical order by title, so a new
 // integration has an obvious place and operators can scan for one.
 func TestIntegrationCardsAreAlphabetical(t *testing.T) {
-	html := render(t, IntegrationsContent(IntegrationsPageView{SSO: SSOAppView{Available: true}}))
-	titles := []string{"Dynamic DNS", "MCP Server", "Single Sign-On", "UniFi Host Sync"}
+	html := render(t, IntegrationsContent(IntegrationsPageView{
+		SSO: SSOAppView{Available: true}, UniFi: RouterAppView{Kind: UniFiRouter}, OPNsense: RouterAppView{Kind: OPNsenseRouter},
+	}))
+	titles := []string{"Dynamic DNS", "MCP Server", "OPNsense Host Sync", "Single Sign-On", "UniFi Host Sync"}
 	last := -1
 	for _, title := range titles {
 		position := strings.Index(html, ">"+title+"<")

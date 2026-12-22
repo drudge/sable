@@ -4,7 +4,7 @@ import "testing"
 
 // Sable's UniFi sync names a client by the alias the operator typed in the
 // controller, then by the host name the client sent, through
-// unifi.SanitizeLabel (internal/unifi/client.go, stations and reservations):
+// routers.SanitizeLabel (internal/unifi/client.go, stations and reservations):
 // "Office AP" is office-ap in DNS today. An import that drops the alias
 // renames, or unnames, every such device the day DHCP moves to Sable.
 func TestReview635UniFiImportNamesClientsLikeTheUniFiSync(t *testing.T) {

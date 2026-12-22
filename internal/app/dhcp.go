@@ -403,8 +403,13 @@ func (process *process) startDHCP() {
 	names := newDHCPNamer(process.configurationManager, process.zoneManager, process.database.DHCPLeases, process.leading, process.logger)
 	names.role = process.dhcpRole
 	names.notifier = process.handler
-	if process.unifiSync != nil {
-		names.kick = process.unifiSync.SyncNow
+	names.kick = func() {
+		if process.unifiSync != nil {
+			process.unifiSync.SyncNow()
+		}
+		if process.opnsenseSync != nil {
+			process.opnsenseSync.SyncNow()
+		}
 	}
 	identities := newDHCPIdentities(process.insightsEnabled, process.database.DHCPLeases,
 		func() string { return clusterService.Snapshot().NodeID },

@@ -1,0 +1,35 @@
+{
+  "total": 4,
+  "rowCount": 4,
+  "current": 1,
+  "rows": [
+    {
+      "mac": "52:54:00:00:01:01",
+      "ip": "fe80::5054:ff:fe00:101%vtnet0",
+      "intf": "vtnet0",
+      "manufacturer": "",
+      "intf_description": "LAN"
+    },
+    {
+      "mac": "52:56:00:00:00:02",
+      "ip": "fe80::2%vtnet1",
+      "intf": "vtnet1",
+      "manufacturer": "",
+      "intf_description": "WAN"
+    },
+    {
+      "mac": "52:54:00:00:02:01",
+      "ip": "2001:db8::5054:ff:fe00:201",
+      "intf": "vtnet1",
+      "manufacturer": "",
+      "intf_description": "WAN"
+    },
+    {
+      "mac": "52:54:00:00:02:01",
+      "ip": "fe80::5054:ff:fe00:201%vtnet1",
+      "intf": "vtnet1",
+      "manufacturer": "",
+      "intf_description": "WAN"
+    }
+  ]
+}

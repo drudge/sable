@@ -1,0 +1,29 @@
+{
+  "rows": [
+    {
+      "uuid": "1bdc6ec1-caad-4a8b-8fbe-0f7894712b8f",
+      "subnet": "cde84ce5-fab0-4a58-bdcd-f7914cbb700f",
+      "%subnet": "10.99.0.0/24",
+      "ip_address": "10.99.0.50",
+      "hw_address": "52:54:00:00:10:02",
+      "client_id": "",
+      "hostname": "reserved-client",
+      "description": "static reservation for fixture",
+      "next_server": "",
+      "option_data.domain_name_servers": "",
+      "option_data.domain_search": "",
+      "option_data.routers": "",
+      "option_data.static_routes": "",
+      "option_data.classless_static_route": "",
+      "option_data.domain_name": "",
+      "option_data.ntp_servers": "",
+      "option_data.time_servers": "",
+      "option_data.tftp_server_name": "",
+      "option_data.boot_file_name": "",
+      "option": ""
+    }
+  ],
+  "rowCount": 1,
+  "total": 1,
+  "current": 1
+}

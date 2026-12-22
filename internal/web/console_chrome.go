@@ -146,7 +146,7 @@ func (server *Server) addClusterCommands(request *http.Request, add func(pages.C
 	}
 }
 
-// addIntegrationCommands lists the Dynamic DNS, UniFi, and SSO integrations
+// addIntegrationCommands lists the Dynamic DNS, UniFi, OPNsense, and SSO integrations
 // that are running or configured. Operators who can change them get the
 // setup action; everyone else gets a link to the integration's card.
 func (server *Server) addIntegrationCommands(request *http.Request, configuration config.Config, view pages.DashboardView, add func(pages.CommandEntityView)) {
@@ -189,6 +189,24 @@ func (server *Server) addIntegrationCommands(request *http.Request, configuratio
 			}
 			entity.Description = "Edit controller and network mappings"
 			entity.Href, entity.Route, entity.Focus = "/integrations?setup=unifi", "", ""
+		}
+		add(entity)
+	}
+	firewallSettings := configuration.OPNsense
+	firewallConfigured := firewallSettings.URL != "" || len(firewallSettings.Networks) > 0
+	if server.opnsense != nil || firewallConfigured {
+		entity := pages.CommandEntityView{
+			ID: "command-entity-integration-opnsense", Label: "View OPNsense Setup", Description: "Open the host synchronization integration", Icon: "router", Kind: "Integration",
+			Keywords: strings.Join([]string{"opnsense", "firewall", "integration", "host", "sync", "dhcp", firewallSettings.URL}, " "),
+			Route:    "/integrations", Focus: "#opnsense-card",
+		}
+		if canSetUp {
+			entity.Label = "Set Up OPNsense Sync"
+			if firewallConfigured {
+				entity.Label = "Edit OPNsense Setup"
+			}
+			entity.Description = "Edit firewall and interface mappings"
+			entity.Href, entity.Route, entity.Focus = "/integrations?setup=opnsense", "", ""
 		}
 		add(entity)
 	}

@@ -41,7 +41,7 @@ Console screenshots are captured from Sable 1.10.0 using the disposable Vandelay
 - [Grant people the right permissions](guides/access-control.md), [use passkeys](guides/passkeys.md), or [connect single sign-on](guides/sso.md).
 - [Back up and rehearse recovery](backup.md) before your first production upgrade.
 - [Build a resilient cluster](clustering.md) and [update nodes safely](guides/updates.md).
-- [Keep a public name pointed at your connection](guides/dynamic-dns.md), [sync UniFi device names](guides/unifi.md), or [add a Glance widget](guides/glance.md).
+- [Keep a public name pointed at your connection](guides/dynamic-dns.md), [sync UniFi](guides/unifi.md) or [OPNsense](guides/opnsense.md) device names, or [add a Glance widget](guides/glance.md).
 
 ## Look something up
 

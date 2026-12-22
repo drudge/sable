@@ -37,6 +37,25 @@ For IPv4 delegations smaller than a full octet boundary, coordinate the classles
 
 The [UniFi guide](unifi.md) enables reverse records per network. Sable derives reverse zones from the network subnet and reconciles the A, AAAA, and PTR records it owns. Do not hand-edit integration-owned entries; correct the device name, address, or network mapping upstream.
 
+## Let OPNsense maintain the pair
+
+The [OPNsense guide](opnsense.md) does the same for an OPNsense firewall's DHCP mappings and leases, with an API key.
+
+## Ask another router for its names
+
+If your router is not UniFi or OPNsense but its own DNS already names DHCP clients (pfSense, OpenWrt, and most consumer routers can, and so can an OPNsense firewall you'd rather not give an API key), Sable can ask it. Turn on the router's option that registers DHCP leases in its DNS. On OPNsense that is **Register DHCP leases** under Dnsmasq, or **Register DHCP leases** and **Register DHCP static mappings** under Unbound.
+
+Then create a [Forwarder zone](../reference/zones/forwarder.md) for each name space the router answers, with an FWD record pointing at the router:
+
+| Zone | Answers |
+| --- | --- |
+| `1.168.192.in-addr.arpa` | PTR lookups for `192.168.1.0/24`, which name clients in the query log and Insights |
+| `home.arpa`, or the domain the router hands out | A and AAAA lookups for the same devices |
+
+A forwarder zone wins over Sable's own empty answer for private address ranges, so nothing else needs to change. Reverse zones for private ranges and `home.arpa` are never validated. If the router's domain is a made-up suffix such as `lan`, the public root says it does not exist, and DNSSEC validation turns every answer into SERVFAIL. Open the zone's menu, choose **DNSSEC**, and turn **Validate Responses** off for that zone only.
+
+This gives names, not identity: Sable still knows a device only by its address, and every lookup in these zones goes to the router.
+
 ## If the result is missing
 
 Query the exact reverse owner against Sable first. Confirm the device really uses Sable, the record belongs to the correct reverse zone, and no more-specific zone shadows it. If public reverse lookup differs, check delegation with the address provider. See the [PTR reference](../reference/records/ptr.md).

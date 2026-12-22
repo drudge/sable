@@ -183,7 +183,7 @@ func zonePageRecords(records []zonemodel.Record) []pages.ZoneRecordView {
 			// only thing that qualifies. Integration-owned records still open,
 			// read-only, so their contents can be inspected.
 			Managed:     strings.HasPrefix(record.Comments, "sable:dnssec"),
-			SourceLabel: zoneRecordSourceLabel(record.Source),
+			SourceLabel: zonemodel.SourceLabel(record.Source),
 		})
 	}
 	return views

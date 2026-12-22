@@ -666,6 +666,75 @@ Three failed syncs in a row send a problem [alert](#alerts) of the
 `integrations` type, with the last error and the time of the last good sync.
 It clears once a sync works.
 
+## Integrations: OPNsense host synchronization
+
+Sable can publish the devices an OPNsense firewall hands addresses to as
+authoritative A, AAAA, and PTR records, the same way it does for UniFi. It
+reads the firewall's interfaces, its DHCP leases and static mappings from
+Dnsmasq (the default since OPNsense 26.1) or Kea, and its ARP and NDP tables,
+which tell it which devices are still there and which IPv6 addresses they use.
+It only ever reads: every request is a `GET`.
+
+Set it up from **Integrations → OPNsense** in the console. What lands in
+`sable.toml` looks like this:
+
+```toml
+[opnsense]
+enabled = true
+url = "https://192.168.1.1"
+interval = "2m"
+sources = ["reservations", "active"]
+tls_ca_file = ""
+tls_insecure = false
+
+[[opnsense.networks]]
+id = "opt1"
+name = "IoT"
+zone = "clients.example.net"
+hostname_template = "{{host}}.{{network}}.{{zone}}"
+ttl = 300
+reverse = true
+enabled = true
+```
+
+The section works like `[unifi]` above, key for key, with `url` in place of
+`controller_url` and `site`. A network's `id` is the OPNsense interface
+identifier, such as `lan` or `opt1`, and its name is the interface's
+description. `reservations` publishes static mappings and `active` publishes
+current leases. `timeout` defaults to `30s`.
+
+**Finding devices.** While [Insights](guides/insights.md) is on, every sync
+also ties each address the firewall knows, from leases, static mappings, and
+its ARP and NDP tables, to the device's hardware address and name, so Insights
+names devices after OPNsense and keeps a device's addresses together.
+`find_devices = true`, the wizard's **Use OPNsense to find devices** checkbox,
+runs the sync with no interface mapped: it reads the firewall for Insights and
+writes no records. OPNsense reports no traffic counts, so unlike UniFi it
+can't point out devices that never ask Sable anything.
+
+The API key and secret never appear here; they're sealed in the node's secret
+vault and travel to the other nodes of a cluster the way the UniFi credentials
+do. OPNsense grants API keys by page rather than by action, so no key is truly
+read-only. Give the key's user only these privileges:
+
+- Status: Interfaces
+- Services: Dnsmasq DNS/DHCP: Settings
+- Services: DHCP: Kea(v4)
+- Interfaces: Neighbors: Automatic discovery
+- Diagnostics: ARP Table
+- Diagnostics: NDP Table
+- Lobby: Dashboard
+
+Records are marked with the source `opnsense`, and as with UniFi only those
+records are ever changed. When UniFi and OPNsense both know a device, whichever
+published its name first keeps it, and the other lists the name as skipped. A
+reservation in Sable's own DHCP server outranks both, and both outrank one of
+its leases.
+
+The section stays out of `sable.toml` until OPNsense is set up, because a node
+from before it rejects the key. Upgrade every node in a cluster before you set
+it up.
+
 ## DHCP server
 
 Sable can hand out IPv4 addresses (DHCPv4, RFC 2131) and register each lease's
@@ -909,8 +978,9 @@ default_lists = ["OISD Big"]
 [[blocking.rule_sets]]
 name = "Kids"
 lists = ["OISD Big", "filters"]
-apps = ["youtube", "tiktok"]
+apps = ["tiktok"]
 domains = ["coolmathgames.com"]
+restricted_apps = ["google-search", "youtube"]
 
 [[blocking.rule_sets]]
 name = "Work"
@@ -961,6 +1031,21 @@ the rule set's `allowed_domains` still win. Each entry is an app's ID, such as
 the console, open a rule set and use **Choose Apps** to pick them from a grid;
 the IDs are in [`internal/insights/services/catalog.go`](../internal/insights/services/catalog.go).
 An unknown ID fails validation.
+
+`restricted_apps` lets the rule set's devices use an app only in its
+restricted mode instead of blocking it: SafeSearch for `google-search`, `bing`,
+and `duckduckgo`, and Restricted Mode for `youtube`, in the app and on the web.
+Sable answers those apps' names with a CNAME to the provider's restricted server
+(`forcesafesearch.google.com`, `strict.bing.com`, `safe.duckduckgo.com`, or
+`restrict.youtube.com`) and that server's addresses, which is how each provider
+documents enforcing it for a network. Other devices get the usual answer. An
+app is in `apps` or `restricted_apps`, not both, and `google-search` can only be
+restricted, since blocking `google.com` would take Gmail and Drive with it. A
+rule set's own blocked domain still wins. Restrictions don't apply while the
+rule set's blocking is off or blocking is paused. A browser using its own
+encrypted DNS goes around Sable, and these with it. In the console, picked
+search engines start on SafeSearch, and an app's row has a menu to switch
+between Blocked and its restricted mode.
 
 A rule set with `off = true` turns blocking off for its devices: no block list
 or blocked domain applies to them. It keeps its `lists` and domains for when

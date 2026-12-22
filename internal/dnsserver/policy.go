@@ -157,6 +157,13 @@ func (runtime *Runtime) policyFor(name string, client policyClient, identified, 
 			// matching address or network would duplicate sensitive configuration.
 			return DomainPolicy{Decision: querylog.PolicyClientBypass, RuleSet: ruleSet}
 		}
+		if target := set.restrictedTarget(name); target != "" {
+			// A block on the name itself still wins: a set that blocks
+			// YouTube outright shouldn't get Restricted Mode instead.
+			if rule, _ := matchingDomainRule(set.blocked, name, nil); rule == "" {
+				return DomainPolicy{Decision: querylog.PolicyRestricted, Rule: target, RuleSet: ruleSet, OwnRule: true}
+			}
+		}
 		if rule := set.allowed.match(name); rule != "" {
 			return DomainPolicy{Decision: querylog.PolicyAllowed, Rule: rule, RuleSet: ruleSet, OwnRule: true}
 		}

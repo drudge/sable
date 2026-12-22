@@ -189,3 +189,28 @@ func Suffixes(ids []string) []string {
 	slices.Sort(suffixes)
 	return suffixes
 }
+
+// Restriction is an app's restricted mode, which Sable turns on by pointing
+// the app's own names at the provider's restricted servers.
+type Restriction struct {
+	// Label is what the console calls the mode, such as "SafeSearch".
+	Label string
+	// Only marks an app a rule set can restrict but not block, because its
+	// domains carry other services: blocking google.com would take Gmail and
+	// Drive with it.
+	Only bool
+}
+
+// restrictions lists the apps with a restricted mode Sable can enforce.
+var restrictions = map[string]Restriction{
+	"google-search": {Label: "SafeSearch", Only: true},
+	"bing":          {Label: "SafeSearch"},
+	"duckduckgo":    {Label: "SafeSearch"},
+	"youtube":       {Label: "Restricted"},
+}
+
+// RestrictionFor returns the restricted mode an app has, if it has one.
+func RestrictionFor(id string) (Restriction, bool) {
+	restriction, found := restrictions[id]
+	return restriction, found
+}

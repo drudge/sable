@@ -1,0 +1,13 @@
+{
+  "total": 6,
+  "rowCount": 6,
+  "current": 1,
+  "rows": [
+    {"mac": "52:54:00:00:01:01", "ip": "192.168.1.1", "intf": "vtnet0", "expired": false, "expires": -1, "permanent": true, "type": "ethernet", "manufacturer": "", "hostname": "", "intf_description": "LAN"},
+    {"mac": "52:55:c0:a8:01:02", "ip": "192.168.1.2", "intf": "vtnet0", "expired": false, "expires": 1060, "permanent": false, "type": "ethernet", "manufacturer": "", "hostname": "", "intf_description": "LAN"},
+    {"mac": "52:54:00:00:02:01", "ip": "203.0.113.10", "intf": "vtnet1", "expired": false, "expires": -1, "permanent": true, "type": "ethernet", "manufacturer": "", "hostname": "", "intf_description": "WAN"},
+    {"mac": "52:54:00:00:03:01", "ip": "10.99.0.1", "intf": "vtnet2", "expired": false, "expires": -1, "permanent": true, "type": "ethernet", "manufacturer": "", "hostname": "", "intf_description": "OPT1"},
+    {"mac": "52:54:00:00:10:02", "ip": "10.99.0.50", "intf": "vtnet2", "expired": false, "expires": 1040, "permanent": false, "type": "ethernet", "manufacturer": "", "hostname": "", "intf_description": "OPT1"},
+    {"mac": "52:54:00:00:10:01", "ip": "10.99.0.119", "intf": "vtnet2", "expired": false, "expires": 1038, "permanent": false, "type": "ethernet", "manufacturer": "", "hostname": "", "intf_description": "OPT1"}
+  ]
+}

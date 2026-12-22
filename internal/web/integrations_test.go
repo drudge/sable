@@ -18,17 +18,18 @@ import (
 	"github.com/drudge/sable/internal/dnsprovider"
 	"github.com/drudge/sable/internal/dnsserver"
 	"github.com/drudge/sable/internal/dynamicdns"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/unifi"
 	"github.com/drudge/sable/internal/web/pages"
 	zonemodel "github.com/drudge/sable/internal/zone"
 )
 
 type testUniFiController struct {
-	inventory      unifi.Inventory
+	inventory      routers.Inventory
 	inventoryError error
-	plan           unifi.Plan
+	plan           routers.Plan
 	previewError   error
-	status         unifi.Status
+	status         routers.Status
 	credentials    unifi.Credentials
 	configured     bool
 	syncs          int
@@ -69,21 +70,21 @@ func (controller *testDynamicDNSController) StoredCredentials(_ context.Context,
 	return controller.credentials, controller.configured
 }
 
-func (controller *testUniFiController) Status() unifi.Status { return controller.status }
+func (controller *testUniFiController) Status() routers.Status { return controller.status }
 
 func (controller *testUniFiController) SyncNow() { controller.syncs++ }
 
-func (controller *testUniFiController) Preview(_ context.Context, settings config.UniFi) (unifi.Plan, error) {
+func (controller *testUniFiController) Preview(_ context.Context, settings config.UniFi) (routers.Plan, error) {
 	controller.previewedWith = settings
 	if controller.previewError != nil {
-		return unifi.Plan{}, controller.previewError
+		return routers.Plan{}, controller.previewError
 	}
 	return controller.plan, nil
 }
 
-func (controller *testUniFiController) Inventory(context.Context, config.UniFi) (unifi.Inventory, error) {
+func (controller *testUniFiController) Inventory(context.Context, config.UniFi) (routers.Inventory, error) {
 	if controller.inventoryError != nil {
-		return unifi.Inventory{}, controller.inventoryError
+		return routers.Inventory{}, controller.inventoryError
 	}
 	return controller.inventory, nil
 }
@@ -103,13 +104,13 @@ func (controller *testUniFiController) ForgetCredentials(context.Context) error 
 	return nil
 }
 
-func testUniFiInventory() unifi.Inventory {
-	return unifi.Inventory{
-		Networks: []unifi.Network{
+func testUniFiInventory() routers.Inventory {
+	return routers.Inventory{
+		Networks: []routers.Network{
 			{ID: "net-lan", Name: "Default", Slug: "default", Subnets: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}},
 			{ID: "net-iot", Name: "IoT", Slug: "iot", Subnets: []netip.Prefix{netip.MustParsePrefix("192.168.30.0/24")}},
 		},
-		Hosts: []unifi.Host{
+		Hosts: []routers.Host{
 			{MAC: "aa:01", Hostname: "Printer", Address: netip.MustParseAddr("192.168.1.10"), NetworkID: "net-lan", Reserved: true},
 		},
 	}
@@ -479,12 +480,12 @@ func TestUniFiWizardWalksFromConnectionToEnabled(t *testing.T) {
 	t.Parallel()
 	controller := &testUniFiController{
 		inventory: testUniFiInventory(),
-		plan: unifi.Plan{
+		plan: routers.Plan{
 			CreatedZones: []string{"clients.example.test", "1.168.192.in-addr.arpa"},
-			Added: []unifi.PlanRecord{
+			Added: []routers.PlanRecord{
 				{Zone: "clients.example.test", Name: "printer.default", Type: "A", Value: "192.168.1.10"},
 			},
-			Publishing: []unifi.PlanRecord{
+			Publishing: []routers.PlanRecord{
 				{Zone: "clients.example.test", Name: "printer.default", Type: "A", Value: "192.168.1.10"},
 			},
 			Hosts: 1,
@@ -714,9 +715,9 @@ func TestUniFiPauseAndResume(t *testing.T) {
 	candidate := configuration.snapshot.Config
 	candidate.UniFi.Enabled = true
 	candidate.UniFi.ControllerURL = "https://192.168.1.1"
-	candidate.UniFi.Networks = []config.UniFiNetwork{{
+	candidate.UniFi.Networks = []config.RouterNetwork{{
 		ID: "net-lan", Name: "Default", Zone: "clients.example.test",
-		HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
+		HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 	}}
 	configuration.snapshot.Config = candidate
 
@@ -754,7 +755,7 @@ func TestUniFiSyncNowRequiresSetup(t *testing.T) {
 
 func TestUniFiStatusPanelReportsFailure(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{status: unifi.Status{
+	controller := &testUniFiController{status: routers.Status{
 		LastError: "controller unreachable", Hosts: 12, Added: 3,
 	}}
 	server, _ := newIntegrationsTestServer(t, controller)
@@ -775,7 +776,7 @@ func TestUniFiStatusPanelReportsFailure(t *testing.T) {
 // wizard's preview.
 func TestUniFiStatusPanelListsSkippedEntries(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{status: unifi.Status{
+	controller := &testUniFiController{status: routers.Status{
 		Hosts: 4, Skipped: []string{"zone clients.example.test is a secondary zone and cannot hold synchronized records"},
 	}}
 	server, _ := newIntegrationsTestServer(t, controller)
@@ -886,7 +887,7 @@ func TestUniFiWizardAsksWhatToPublishOnTheNetworksStep(t *testing.T) {
 
 func TestUniFiWizardStepsGoBack(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{inventory: testUniFiInventory(), plan: unifi.Plan{Hosts: 1}}
+	controller := &testUniFiController{inventory: testUniFiInventory(), plan: routers.Plan{Hosts: 1}}
 	server, configuration := newIntegrationsTestServer(t, controller)
 
 	mapped := url.Values{
@@ -967,9 +968,9 @@ func TestUniFiWizardReviewShowsPublishedRecordsWhenInSync(t *testing.T) {
 	t.Parallel()
 	controller := &testUniFiController{
 		inventory: testUniFiInventory(),
-		plan: unifi.Plan{
+		plan: routers.Plan{
 			Hosts: 1,
-			Publishing: []unifi.PlanRecord{
+			Publishing: []routers.PlanRecord{
 				{Zone: "clients.example.test", Name: "printer.default", Type: "A", Value: "192.168.1.10"},
 			},
 		},
@@ -1021,9 +1022,9 @@ func TestUniFiRemoveResetsEverything(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
-			HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
+			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
 	}
 	configuration.snapshot.Config = candidate
@@ -1079,15 +1080,15 @@ func TestUniFiRemoveResetsEverything(t *testing.T) {
 // progress bar, and the poll has to tighten so that state clears promptly.
 func TestUniFiStatusReflectsRunningSynchronization(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{status: unifi.Status{Running: true, Hosts: 4}}
+	controller := &testUniFiController{status: routers.Status{Running: true, Hosts: 4}}
 	server, configuration := newIntegrationsTestServer(t, controller)
 	candidate := configuration.snapshot.Config
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
-			HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
+			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
 	}
 	configuration.snapshot.Config = candidate
@@ -1107,7 +1108,7 @@ func TestUniFiStatusReflectsRunningSynchronization(t *testing.T) {
 		}
 	}
 
-	controller.status = unifi.Status{Running: false, Hosts: 4}
+	controller.status = routers.Status{Running: false, Hosts: 4}
 	idle := serveRequest(server, http.MethodGet, "/ui/integrations/unifi/status").Body.String()
 	if !strings.Contains(idle, `hx-trigger="every 10s"`) {
 		t.Error("an idle integration kept the fast poll")
@@ -1124,7 +1125,7 @@ func TestUniFiStatusReflectsRunningSynchronization(t *testing.T) {
 // so the table must not call it Active.
 func TestUniFiMappingTableMarksMissingNetworks(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{status: unifi.Status{
+	controller := &testUniFiController{status: routers.Status{
 		HostsByNetwork: map[string]int{"net-lan": 5}, MissingNetworks: []string{"net-gone"},
 	}}
 	server, configuration := newIntegrationsTestServer(t, controller)
@@ -1132,9 +1133,9 @@ func TestUniFiMappingTableMarksMissingNetworks(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{
-			{ID: "net-lan", Name: "Default", Zone: "clients.example.test", HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Enabled: true},
-			{ID: "net-gone", Name: "Removed", Zone: "clients.example.test", HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Enabled: true},
+		Networks: []config.RouterNetwork{
+			{ID: "net-lan", Name: "Default", Zone: "clients.example.test", HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Enabled: true},
+			{ID: "net-gone", Name: "Removed", Zone: "clients.example.test", HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Enabled: true},
 		},
 	}
 	configuration.snapshot.Config = candidate
@@ -1154,7 +1155,7 @@ func TestUniFiMappingTableMarksMissingNetworks(t *testing.T) {
 // reported one, so before that the column says so rather than claiming zero.
 func TestUniFiMappingTableCountsHostsPerNetwork(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{status: unifi.Status{
+	controller := &testUniFiController{status: routers.Status{
 		Hosts: 7, HostsByNetwork: map[string]int{"net-lan": 5},
 	}}
 	server, configuration := newIntegrationsTestServer(t, controller)
@@ -1162,14 +1163,14 @@ func TestUniFiMappingTableCountsHostsPerNetwork(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{
+		Networks: []config.RouterNetwork{
 			{
 				ID: "net-lan", Name: "Default", Zone: "clients.example.test",
-				HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
+				HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 			},
 			{
 				ID: "net-iot", Name: "IoT", Zone: "iot.example.test",
-				HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Enabled: true,
+				HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Enabled: true,
 			},
 		},
 	}
@@ -1190,7 +1191,7 @@ func TestUniFiMappingTableCountsHostsPerNetwork(t *testing.T) {
 	}
 
 	// Without a synchronization there is no count to show at all.
-	controller.status = unifi.Status{}
+	controller.status = routers.Status{}
 	fresh := serveRequest(server, http.MethodGet, "/integrations").Body.String()
 	if strings.Contains(fresh, "<td>0</td>") {
 		t.Error("an unsynchronized network claimed it had no hosts")
@@ -1204,7 +1205,7 @@ func TestUniFiMappingTableCountsHostsPerNetwork(t *testing.T) {
 // current if the status poll swaps it in as well.
 func TestUniFiStatusPollRefreshesTheMappingTable(t *testing.T) {
 	t.Parallel()
-	controller := &testUniFiController{status: unifi.Status{
+	controller := &testUniFiController{status: routers.Status{
 		Hosts: 5, HostsByNetwork: map[string]int{"net-lan": 5},
 	}}
 	server, configuration := newIntegrationsTestServer(t, controller)
@@ -1212,9 +1213,9 @@ func TestUniFiStatusPollRefreshesTheMappingTable(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
-			HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
+			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
 	}
 	configuration.snapshot.Config = candidate
@@ -1238,9 +1239,9 @@ func TestUniFiCardOffersRemove(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
-			HostnameTemplate: unifi.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
+			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
 	}
 	configuration.snapshot.Config = candidate
@@ -1260,7 +1261,7 @@ func TestUniFiCardOffersRemove(t *testing.T) {
 func TestUniFiStatusRendersSyncTimeInTheBrowserZone(t *testing.T) {
 	t.Parallel()
 	lastSuccess := time.Date(2026, time.August, 13, 1, 7, 6, 0, time.UTC)
-	controller := &testUniFiController{status: unifi.Status{Hosts: 4, LastSuccess: lastSuccess}}
+	controller := &testUniFiController{status: routers.Status{Hosts: 4, LastSuccess: lastSuccess}}
 	server, _ := newIntegrationsTestServer(t, controller)
 
 	request := httptest.NewRequest(http.MethodGet, "/ui/integrations/unifi/status", nil)
@@ -1281,7 +1282,7 @@ func TestUniFiStatusRendersSyncTimeInTheBrowserZone(t *testing.T) {
 // wizard_target cannot jump past the connection check or name a step the
 // wizard does not have.
 func TestUniFiWizardRefusesATargetAheadOrUnknown(t *testing.T) {
-	controller := &testUniFiController{inventory: testUniFiInventory(), plan: unifi.Plan{Hosts: 1}}
+	controller := &testUniFiController{inventory: testUniFiInventory(), plan: routers.Plan{Hosts: 1}}
 	server, configuration := newIntegrationsTestServer(t, controller)
 	for _, target := range []string{"review", "elsewhere"} {
 		form := url.Values{

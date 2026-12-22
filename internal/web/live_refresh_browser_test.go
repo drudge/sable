@@ -47,7 +47,7 @@ func TestBrowserLiveRefresh(t *testing.T) {
 	cluster := pages.ClusterPageView{LocalRole: "Primary", NetworkReady: true, Nodes: []pages.ClusterNodeView{{ID: "replica-1", Name: "Replica", Role: "Replica", AdvertiseURL: "https://example.test", State: "online", SyncState: "current"}}}
 	backup := pages.SettingsBackupView{Available: true, LocalAvailable: true, CanCreate: true, ScheduleDirectory: "backups", ScheduleInterval: "1d", ScheduleRetentionCount: 7, ScheduleRunAt: "01:00", Job: &pages.SettingsBackupJobView{Kind: "local", Title: "Running", Step: 1, Total: 2}}
 	update := pages.UpdateView{Busy: true, Available: true, LatestVersion: "1.1.0", ReleaseURL: "https://github.com/drudge/sable/releases/tag/v1.1.0", ReleaseNotes: "### Improvements\n\n- More reliable updates."}
-	unifi := pages.UniFiAppView{Enabled: true, Mappings: []pages.UniFiMappingView{{Name: "Office", Zone: "office.example.test", Preview: "workstation-with-a-long-name.office.example.test"}}}
+	unifi := pages.RouterAppView{Kind: pages.UniFiRouter, Enabled: true, Mappings: []pages.RouterMappingView{{Name: "Office", Zone: "office.example.test", Preview: "workstation-with-a-long-name.office.example.test"}}}
 	dynamic := pages.DynamicDNSAppView{Enabled: true}
 	// Enough rows that the list scrolls inside its card.
 	logs := pages.QueryLogsView{Live: true, PageSize: 50}
@@ -61,7 +61,7 @@ func TestBrowserLiveRefresh(t *testing.T) {
 		"cluster":  wrapCluster(pages.ClusterLiveStatus(cluster)),
 		"backup":   pages.SettingsBackupPanel(backup),
 		"update":   pages.UpdatePanel(update),
-		"unifi":    combine(pages.UniFiStatusPanel(unifi), pages.UniFiMappingTable(unifi, false), pages.UniFiCardActions(unifi, false)),
+		"unifi":    combine(pages.RouterStatusPanel(unifi), pages.RouterMappingTable(unifi, false), pages.RouterCardActions(unifi, false)),
 		"dynamic":  combine(pages.DynamicDNSStatusPanel(dynamic), pages.DynamicDNSCardActions(dynamic, false)),
 		"logs":     pages.QueryLogsPanel(logs),
 	}
@@ -69,7 +69,7 @@ func TestBrowserLiveRefresh(t *testing.T) {
 		"/ui/stats/insights":                  pages.DashboardInsights(insights, false),
 		"/ui/cluster/status":                  pages.ClusterLiveStatus(cluster),
 		"/ui/updates":                         pages.UpdatePanel(update),
-		"/ui/integrations/unifi/status":       combine(pages.UniFiStatusPanel(unifi), pages.UniFiMappingTable(unifi, true), pages.UniFiCardActions(unifi, true)),
+		"/ui/integrations/unifi/status":       combine(pages.RouterStatusPanel(unifi), pages.RouterMappingTable(unifi, true), pages.RouterCardActions(unifi, true)),
 		"/ui/integrations/dynamic-dns/status": combine(pages.DynamicDNSStatusPanel(dynamic), pages.DynamicDNSCardActions(dynamic, true)),
 		"/ui/logs/queries":                    pages.QueryLogsPanel(logs),
 	}

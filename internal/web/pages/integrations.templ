@@ -11,7 +11,8 @@ type IntegrationsPageView struct {
 	Message string
 	Error   string
 	DynamicDNS DynamicDNSAppView
-	UniFi   UniFiAppView
+	UniFi   RouterAppView
+	OPNsense RouterAppView
 	SSO     SSOAppView
 	MCP     MCPAppView
 }
@@ -231,11 +232,12 @@ type SSOProbeView struct {
 	EndSession   bool
 }
 
-type UniFiAppView struct {
+type RouterAppView struct {
+	Kind                  RouterKind
 	Available             bool
 	Configured            bool
 	Enabled               bool
-	ControllerURL         string
+	URL                   string
 	Site                  string
 	Interval              string
 	SyncReservations      bool
@@ -245,12 +247,12 @@ type UniFiAppView struct {
 	CredentialsConfigured bool
 	AuthMode              string
 	Username              string
-	Mappings              []UniFiMappingView
-	Status                UniFiStatusView
-	Wizard                UniFiWizardView
+	Mappings              []RouterMappingView
+	Status                RouterStatusView
+	Wizard                RouterWizardView
 }
 
-type UniFiMappingView struct {
+type RouterMappingView struct {
 	ID       string
 	Name     string
 	Zone     string
@@ -265,11 +267,11 @@ type UniFiMappingView struct {
 	Hosts      int
 	HostsKnown bool
 	// Missing is true when the last synchronization found no network with this
-	// ID on the controller, so the mapping publishes nothing until it is fixed.
+	// ID on the router, so the mapping publishes nothing until it is fixed.
 	Missing bool
 }
 
-type UniFiStatusView struct {
+type RouterStatusView struct {
 	Running      bool
 	LastSuccess  string
 	NextAttempt  string
@@ -283,11 +285,12 @@ type UniFiStatusView struct {
 	Skipped      []string
 }
 
-type UniFiWizardView struct {
+type RouterWizardView struct {
+	Kind                  RouterKind
 	Open                  bool
 	Step                  string
 	Error                 string
-	ControllerURL         string
+	URL                   string
 	Site                  string
 	AuthMode              string
 	Username              string
@@ -299,17 +302,17 @@ type UniFiWizardView struct {
 	Interval              string
 	SyncReservations      bool
 	SyncActive            bool
-	// FindDevices reads the controller's clients for Insights even with no
+	// FindDevices reads the router's clients for Insights even with no
 	// network selected for publishing.
 	FindDevices           bool
 	CredentialsConfigured bool
 	Selected              []string
-	Networks              []UniFiWizardNetworkView
+	Networks              []RouterWizardNetworkView
 	ZoneOptions           []string
-	Plan                  UniFiPlanView
+	Plan                  RouterPlanView
 }
 
-type UniFiWizardNetworkView struct {
+type RouterWizardNetworkView struct {
 	ID           string
 	Name         string
 	Subnet       string
@@ -323,18 +326,18 @@ type UniFiWizardNetworkView struct {
 	Preview      string
 }
 
-type UniFiPlanView struct {
+type RouterPlanView struct {
 	CreatedZones []string
-	Publishing   []UniFiPlanRecordView
-	Added        []UniFiPlanRecordView
-	Updated      []UniFiPlanRecordView
-	Removed      []UniFiPlanRecordView
+	Publishing   []RouterPlanRecordView
+	Added        []RouterPlanRecordView
+	Updated      []RouterPlanRecordView
+	Removed      []RouterPlanRecordView
 	Skipped      []string
 	Hosts        int
 	Empty        bool
 }
 
-type UniFiPlanRecordView struct {
+type RouterPlanRecordView struct {
 	Name  string
 	Type  string
 	Value string
@@ -352,12 +355,16 @@ templ IntegrationsContent(view IntegrationsPageView) {
 		// Cards are in alphabetical order by title.
 		@DynamicDNSCard(view.DynamicDNS)
 		@MCPCard(view.MCP)
+		@RouterCard(view.OPNsense)
 		if view.SSO.Available {
 			@SSOCard(view.SSO)
 		}
-		@UniFiCard(view.UniFi)
+		@RouterCard(view.UniFi)
 		if view.UniFi.Available && view.UniFi.Configured {
-			@RemoveUniFiDialog()
+			@RemoveRouterDialog(view.UniFi.Kind)
+		}
+		if view.OPNsense.Available && view.OPNsense.Configured {
+			@RemoveRouterDialog(view.OPNsense.Kind)
 		}
 		if view.DynamicDNS.Configured {
 			@RemoveDynamicDNSDialog()
@@ -372,7 +379,10 @@ templ IntegrationsContent(view IntegrationsPageView) {
 			@DynamicDNSSetupDialog(view.DynamicDNS)
 		}
 		if view.UniFi.Wizard.Open {
-			@UniFiWizardDialog(view.UniFi)
+			@RouterWizardDialog(view.UniFi)
+		}
+		if view.OPNsense.Wizard.Open {
+			@RouterWizardDialog(view.OPNsense)
 		}
 		if view.SSO.Available && view.SSO.Configured && view.SSO.CanManage {
 			@RemoveSSODialog(view.SSO)
@@ -1022,64 +1032,66 @@ templ RemoveSSODialog(view SSOAppView) {
 	}
 }
 
-templ UniFiCard(view UniFiAppView) {
-	@components.Card(components.CardProps{ID: "unifi-card", Class: "integration-card", Attrs: templ.Attributes{"tabindex": "-1"}}) {
-		@components.CardHeader(components.CardHeaderProps{Glyph: "wifi-sync", Title: "UniFi Host Sync", Description: "Publishes UniFi reservations and connected clients as A, AAAA, and PTR records."}) {
+templ RouterCard(view RouterAppView) {
+	@components.Card(components.CardProps{ID: view.Kind.IDFor("card"), Class: "integration-card", Attrs: templ.Attributes{"tabindex": "-1"}}) {
+		@components.CardHeader(components.CardHeaderProps{Glyph: view.Kind.Glyph, Title: view.Kind.Title, Description: view.Kind.Description}) {
 			@components.Badge(components.BadgeProps{Label: unifiBadgeLabel(view), Tone: unifiBadgeTone(view)})
 		}
 		if !view.Available {
 			<div class="integration-card-body"><p class="muted-cell">The synchronizer is not running on this node.</p></div>
 		} else if !view.Configured {
 			<div class="integration-card-body integration-card-empty">
-				<p>Point Sable at your UniFi controller, choose which networks to publish, and map each one to a zone. Sable creates the forward and reverse zones it needs and keeps them current.</p>
-				@components.Button(components.ButtonProps{Label: "Set Up UniFi Sync", Icon: "plus", Href: "/integrations?setup=unifi", Attrs: templ.Attributes{"data-replica-primary-action": true}})
+				<p>{ view.Kind.Intro }</p>
+				@components.Button(components.ButtonProps{Label: "Set Up " + view.Kind.Name + " Sync", Icon: "plus", Href: view.Kind.SetupHref(), Attrs: templ.Attributes{"data-replica-primary-action": true}})
 			</div>
 		} else {
 			<div class="integration-card-body">
-				@UniFiStatusPanel(view)
+				@RouterStatusPanel(view)
 				<div class="unifi-connection cluster-details">
 					@components.FactList(components.FactListProps{}) {
-						@components.Fact(components.FactProps{Label: "Controller", Value: view.ControllerURL})
-						@components.Fact(components.FactProps{Label: "Site", Value: view.Site})
+						@components.Fact(components.FactProps{Label: capitalize(view.Kind.Device), Value: view.URL})
+						if view.Site != "" {
+							@components.Fact(components.FactProps{Label: "Site", Value: view.Site})
+						}
 						@components.Fact(components.FactProps{Label: "Interval", Value: view.Interval})
 						@components.Fact(components.FactProps{Label: "Publishing", Value: unifiSourceLabel(view)})
 					}
 				</div>
-				@UniFiMappingTable(view, false)
-				@UniFiCardActions(view, false)
+				@RouterMappingTable(view, false)
+				@RouterCardActions(view, false)
 			</div>
 		}
 	}
 }
 
-// UniFiCardActions is swapped out of band by the status poll so Sync Now can
+// RouterCardActions is swapped out of band by the status poll so Sync Now can
 // disable itself while a synchronization is in flight.
-templ UniFiCardActions(view UniFiAppView, outOfBand bool) {
+templ RouterCardActions(view RouterAppView, outOfBand bool) {
 	if outOfBand {
-		<div id="unifi-card-actions" class="integration-card-actions" hx-swap-oob="true">
-			@UniFiCardActionButtons(view)
+		<div id={ view.Kind.IDFor("card-actions") } class="integration-card-actions" hx-swap-oob="true">
+			@RouterCardActionButtons(view)
 		</div>
 	} else {
-		<div id="unifi-card-actions" class="integration-card-actions">
-			@UniFiCardActionButtons(view)
+		<div id={ view.Kind.IDFor("card-actions") } class="integration-card-actions">
+			@RouterCardActionButtons(view)
 		</div>
 	}
 }
 
-templ UniFiCardActionButtons(view UniFiAppView) {
-	@components.Button(components.ButtonProps{Label: "Remove", Icon: "trash", Variant: components.ButtonOutline, Destructive: true, Attrs: templ.Attributes{"data-dialog-open": "remove-unifi-dialog", "data-replica-primary-action": true}})
+templ RouterCardActionButtons(view RouterAppView) {
+	@components.Button(components.ButtonProps{Label: "Remove", Icon: "trash", Variant: components.ButtonOutline, Destructive: true, Attrs: templ.Attributes{"data-dialog-open": "remove-" + view.Kind.Key + "-dialog", "data-replica-primary-action": true}})
 	<div class="integration-card-actions-primary">
-		@components.Button(components.ButtonProps{Label: "Edit Setup", Icon: "settings-2", Variant: components.ButtonOutline, Href: "/integrations?setup=unifi", Attrs: templ.Attributes{"data-replica-primary-action": true}})
+		@components.Button(components.ButtonProps{Label: "Edit Setup", Icon: "settings-2", Variant: components.ButtonOutline, Href: view.Kind.SetupHref(), Attrs: templ.Attributes{"data-replica-primary-action": true}})
 		if view.Enabled {
-			<form hx-post="/ui/integrations/unifi/enabled" hx-target="#integrations-content" hx-swap="outerHTML">
+			<form hx-post={ view.Kind.Route("enabled") } hx-target="#integrations-content" hx-swap="outerHTML">
 				<input type="hidden" name="enabled" value="false"/>
 				@components.Button(components.ButtonProps{Label: "Pause", Icon: "pause", Variant: components.ButtonOutline, Type: "submit", Disabled: view.Status.Running})
 			</form>
-			<form hx-post="/ui/integrations/unifi/sync" hx-target="#integrations-content" hx-swap="outerHTML">
+			<form hx-post={ view.Kind.Route("sync") } hx-target="#integrations-content" hx-swap="outerHTML">
 				<button class={ "button", templ.KV("is-syncing", view.Status.Running) } type="submit" disabled?={ view.Status.Running }>@Icon("refresh")<span>{ ifThen(view.Status.Running, "Synchronizing…", "Sync Now") }</span></button>
 			</form>
 		} else {
-			<form hx-post="/ui/integrations/unifi/enabled" hx-target="#integrations-content" hx-swap="outerHTML">
+			<form hx-post={ view.Kind.Route("enabled") } hx-target="#integrations-content" hx-swap="outerHTML">
 				<input type="hidden" name="enabled" value="true"/>
 				@components.Button(components.ButtonProps{Label: "Resume", Icon: "play", Type: "submit"})
 			</form>
@@ -1087,21 +1099,21 @@ templ UniFiCardActionButtons(view UniFiAppView) {
 	</div>
 }
 
-templ RemoveUniFiDialog() {
+templ RemoveRouterDialog(kind RouterKind) {
 	@components.ConfirmDialog(components.ConfirmDialogProps{
-		ID:          "remove-unifi-dialog",
-		TitleID:     "remove-unifi-title",
-		Title:       "Remove UniFi Host Sync",
+		ID:          "remove-" + kind.Key + "-dialog",
+		TitleID:     "remove-" + kind.Key + "-title",
+		Title:       "Remove " + kind.Title,
 		Description: "Start over with a clean slate",
-		Message:     "Sable will forget the controller, delete the stored credentials, and remove every record it published. Zones it created stay, along with anything you added to them by hand.",
+		Message:     "Sable will forget the " + kind.Device + ", delete the stored credentials, and remove every record it published. Zones it created stay, along with anything you added to them by hand.",
 		Action:      "Remove Integration",
 		ActionIcon:  "trash",
-		Form:        templ.Attributes{"hx-post": "/ui/integrations/unifi/remove", "hx-target": "#integrations-content", "hx-swap": "outerHTML"},
+		Form:        templ.Attributes{"hx-post": kind.Route("remove"), "hx-target": "#integrations-content", "hx-swap": "outerHTML"},
 	})
 }
 
-templ UniFiStatusPanel(view UniFiAppView) {
-	<div id="unifi-status" data-live-refresh hx-get="/ui/integrations/unifi/status" hx-trigger={ unifiStatusPoll(view.Status.Running) } hx-swap="outerHTML">
+templ RouterStatusPanel(view RouterAppView) {
+	<div id={ view.Kind.IDFor("status") } data-live-refresh hx-get={ view.Kind.Route("status") } hx-trigger={ unifiStatusPoll(view.Status.Running) } hx-swap="outerHTML">
 		if view.Status.LastError != "" {
 			<div class="unifi-status error">@Icon("alert-triangle")<div><strong>Last synchronization failed</strong><span>{ view.Status.LastError }</span></div></div>
 		}
@@ -1111,9 +1123,9 @@ templ UniFiStatusPanel(view UniFiAppView) {
 			@components.Fact(components.FactProps{Label: "Updated", Value: fmt.Sprint(view.Status.Updated)})
 			@components.Fact(components.FactProps{Label: "Removed", Value: fmt.Sprint(view.Status.Removed)})
 		}
-		@UniFiSkippedList(view.Status.Skipped)
+		@RouterSkippedList(view.Status.Skipped)
 		if view.Status.Running {
-			<div class="cluster-sync-indeterminate integration-progress" role="progressbar" aria-label="Synchronizing with the UniFi controller"></div>
+			<div class="cluster-sync-indeterminate integration-progress" role="progressbar" aria-label={ "Synchronizing with the " + view.Kind.Name + " " + view.Kind.Device }></div>
 		}
 		<p class="unifi-status-line">
 			if view.Status.Running {
@@ -1136,10 +1148,10 @@ templ UniFiStatusPanel(view UniFiAppView) {
 	</div>
 }
 
-// UniFiMappingTable is swapped out of band by the status poll so the per-network
+// RouterMappingTable is swapped out of band by the status poll so the per-network
 // host counts land at the same time as the rest of the run state.
-templ UniFiMappingTable(view UniFiAppView, outOfBand bool) {
-	@components.DataTable(components.DataTableProps{Caption: "UniFi network to DNS zone mappings", Class: "unifi-mapping-table", Columns: []components.DataTableColumn{{Label: "UniFi Network"}, {Label: "Zone"}, {Label: "Hosts"}, {Label: "Example Name"}, {Label: "TTL"}, {Label: "Reverse"}, {Label: "State"}}, Attrs: unifiMappingTableAttrs(outOfBand)}) {
+templ RouterMappingTable(view RouterAppView, outOfBand bool) {
+	@components.DataTable(components.DataTableProps{Caption: view.Kind.Name + " " + view.Kind.Network + " to DNS zone mappings", Class: "unifi-mapping-table", Columns: []components.DataTableColumn{{Label: view.Kind.Name + " " + capitalize(view.Kind.Network)}, {Label: "Zone"}, {Label: "Hosts"}, {Label: "Example Name"}, {Label: "TTL"}, {Label: "Reverse"}, {Label: "State"}}, Attrs: unifiMappingTableAttrs(view.Kind, outOfBand)}) {
 		for _, mapping := range view.Mappings {
 			<tr>
 				<td><strong>{ mapping.Name }</strong></td>
@@ -1152,20 +1164,20 @@ templ UniFiMappingTable(view UniFiAppView, outOfBand bool) {
 				<td><code class="muted-cell">{ mapping.Preview }</code></td>
 				<td>{ fmt.Sprint(mapping.TTL) }</td>
 				<td>{ ifThen(mapping.Reverse, "Yes", "No") }</td>
-				<td>@UniFiMappingState(mapping)</td>
+				<td>@RouterMappingState(view.Kind, mapping)</td>
 			</tr>
 		}
 	}
 }
 
-// UniFiMappingState badges a mapping: Paused when the operator turned it off,
-// Missing when the controller stopped reporting its network, Active otherwise.
-templ UniFiMappingState(mapping UniFiMappingView) {
+// RouterMappingState badges a mapping: Paused when the operator turned it off,
+// Missing when the router stopped reporting its network, Active otherwise.
+templ RouterMappingState(kind RouterKind, mapping RouterMappingView) {
 	switch {
 		case !mapping.Enabled:
 			@components.Badge(components.BadgeProps{Label: "Paused", Tone: components.BadgeNeutral})
 		case mapping.Missing:
-			@components.Badge(components.BadgeProps{Label: "Missing", Tone: components.BadgeWarning, Title: "The controller no longer reports this network, so nothing is published for it."})
+			@components.Badge(components.BadgeProps{Label: "Missing", Tone: components.BadgeWarning, Title: "The " + kind.Device + " no longer reports this " + kind.Network + ", so nothing is published for it."})
 		default:
 			@components.Badge(components.BadgeProps{Label: "Active", Tone: components.BadgeSuccess})
 	}
@@ -1173,104 +1185,124 @@ templ UniFiMappingState(mapping UniFiMappingView) {
 
 // unifiMappingTableAttrs gives the mapping table its id, and marks it for an
 // out-of-band swap when the status poll sends it.
-func unifiMappingTableAttrs(outOfBand bool) templ.Attributes {
-	attrs := templ.Attributes{"id": "unifi-mapping-table"}
+func unifiMappingTableAttrs(kind RouterKind, outOfBand bool) templ.Attributes {
+	attrs := templ.Attributes{"id": kind.IDFor("mapping-table")}
 	if outOfBand {
 		attrs["hx-swap-oob"] = "true"
 	}
 	return attrs
 }
 
-templ UniFiWizardDialog(view UniFiAppView) {
-	@components.Dialog(components.DialogProps{ID: "unifi-setup-dialog", TitleID: "unifi-setup-title", Title: "Set Up UniFi Host Sync", Description: "Publish UniFi hosts into zones Sable is authoritative for", Class: "isotope-form-dialog unifi-wizard-dialog", Attrs: templ.Attributes{"data-dialog-auto-open": "true"}, CloseHref: "/integrations"}) {
-		<form hx-post="/ui/integrations/unifi/wizard" hx-target="#integrations-content" hx-swap="outerHTML" hx-disable="find button[type='submit']">
+templ RouterWizardDialog(view RouterAppView) {
+	@components.Dialog(components.DialogProps{ID: view.Kind.IDFor("setup-dialog"), TitleID: view.Kind.IDFor("setup-title"), Title: "Set Up " + view.Kind.Title, Description: "Publish " + view.Kind.Name + " hosts into zones Sable is authoritative for", Class: "isotope-form-dialog unifi-wizard-dialog", Attrs: templ.Attributes{"data-dialog-auto-open": "true"}, CloseHref: "/integrations"}) {
+		<form hx-post={ view.Kind.Route("wizard") } hx-target="#integrations-content" hx-swap="outerHTML" hx-disable="find button[type='submit']">
 			<div class="isotope-dialog-body">
-				@UniFiWizardProgress(view.Wizard.Step)
+				@RouterWizardProgress(view.Kind, view.Wizard.Step)
 				if view.Wizard.Error != "" {
-					<div class="unifi-status error">@Icon("alert-triangle")<div><strong>{ unifiStepProblem(view.Wizard.Step) }</strong><span>{ view.Wizard.Error }</span></div></div>
+					<div class="unifi-status error">@Icon("alert-triangle")<div><strong>{ unifiStepProblem(view.Kind, view.Wizard.Step) }</strong><span>{ view.Wizard.Error }</span></div></div>
 				}
 				switch view.Wizard.Step {
 					case "networks":
-						@UniFiWizardNetworksStep(view.Wizard)
+						@RouterWizardNetworksStep(view.Wizard)
 					case "zones":
-						@UniFiWizardZonesStep(view.Wizard)
+						@RouterWizardZonesStep(view.Wizard)
 					case "review":
-						@UniFiWizardReviewStep(view.Wizard)
+						@RouterWizardReviewStep(view.Wizard)
 					default:
-						@UniFiWizardConnectStep(view.Wizard)
+						@RouterWizardConnectStep(view.Wizard)
 				}
 			</div>
-			@UniFiWizardFooter(view.Wizard)
+			@RouterWizardFooter(view.Wizard)
 		</form>
 	}
 }
 
-templ UniFiWizardProgress(step string) {
-	<div class="wizard-progress" aria-label={ fmt.Sprintf("Step %d of 4", UniFiWizardSteps.Position(step)) }>
-		@UniFiWizardStepMarker(step, 1, UniFiStepConnect, "Connect")
+templ RouterWizardProgress(kind RouterKind, step string) {
+	<div class="wizard-progress" aria-label={ fmt.Sprintf("Step %d of 4", RouterWizardSteps.Position(step)) }>
+		@RouterWizardStepMarker(step, 1, RouterStepConnect, "Connect")
 		<i></i>
-		@UniFiWizardStepMarker(step, 2, UniFiStepNetworks, "Networks")
+		@RouterWizardStepMarker(step, 2, RouterStepNetworks, capitalize(kind.Network)+"s")
 		<i></i>
-		@UniFiWizardStepMarker(step, 3, UniFiStepZones, "Zones")
+		@RouterWizardStepMarker(step, 3, RouterStepZones, "Zones")
 		<i></i>
-		@UniFiWizardStepMarker(step, 4, UniFiStepReview, "Review")
+		@RouterWizardStepMarker(step, 4, RouterStepReview, "Review")
 	</div>
 }
 
-// UniFiWizardStepMarker renders a finished step as a button so the operator can
+// RouterWizardStepMarker renders a finished step as a button so the operator can
 // jump straight back to it. formnovalidate keeps a half-filled current step from
 // blocking the way back.
-templ UniFiWizardStepMarker(step string, position int, target, label string) {
-	if UniFiWizardSteps.Position(step) > position {
-		<button class={ UniFiWizardSteps.Class(step, position) } type="submit" name="wizard_target" value={ target } formnovalidate title={ "Back to " + label }>
+templ RouterWizardStepMarker(step string, position int, target, label string) {
+	if RouterWizardSteps.Position(step) > position {
+		<button class={ RouterWizardSteps.Class(step, position) } type="submit" name="wizard_target" value={ target } formnovalidate title={ "Back to " + label }>
 			<span>&#10003;</span><small>{ label }</small>
 		</button>
 	} else {
-		<div class={ UniFiWizardSteps.Class(step, position) }><span>{ UniFiWizardSteps.Marker(step, position) }</span><small>{ label }</small></div>
+		<div class={ RouterWizardSteps.Class(step, position) }><span>{ RouterWizardSteps.Marker(step, position) }</span><small>{ label }</small></div>
 	}
 }
 
-templ UniFiWizardConnectStep(wizard UniFiWizardView) {
+templ RouterWizardConnectStep(wizard RouterWizardView) {
 	<input type="hidden" name="wizard_step" value="connect"/>
 	<section class="wizard-panel compact">
-		<div class="wizard-heading compact"><span>@Icon("server")</span><div><strong>Controller</strong><small>Sable reads networks, reservations, and connected clients. It never writes to UniFi.</small></div></div>
+		<div class="wizard-heading compact"><span>@Icon("server")</span><div><strong>{ capitalize(wizard.Kind.Device) }</strong><small>{ wizard.Kind.Reads }</small></div></div>
 		<div class="field-grid two">
-			<label class="field-control"><span>Controller URL</span><input name="controller_url" value={ wizard.ControllerURL } placeholder="https://192.168.1.1" required/></label>
-			<label class="field-control"><span>Site</span><input name="site" value={ wizard.Site } placeholder="default" required/></label>
+			<label class="field-control"><span>{ capitalize(wizard.Kind.Device) } URL</span><input name="controller_url" value={ wizard.URL } placeholder={ wizard.Kind.URLPlaceholder } required/></label>
+			if wizard.Kind.Key == UniFiRouter.Key {
+				<label class="field-control"><span>Site</span><input name="site" value={ wizard.Site } placeholder="default" required/></label>
+			}
 		</div>
 		<div class="wizard-heading compact"><span>@Icon("key")</span><div><strong>Authentication</strong><small>Credentials are encrypted in Sable's secret vault.</small></div></div>
-		<div class="unifi-auth-modes" data-unifi-auth-root>
-			@components.ChoiceCard(components.ChoiceCardProps{ID: "unifi-auth-api-key", Title: "API Key", Description: "Recommended", Radio: true, Name: "auth_mode", Value: "api-key", Checked: wizard.AuthMode != "account", Class: ifThen(wizard.AuthMode != "account", "active", ""), InputAttrs: templ.Attributes{"data-unifi-auth": true}})
-			@components.ChoiceCard(components.ChoiceCardProps{ID: "unifi-auth-account", Title: "Local Account", Description: "Older controllers", Radio: true, Name: "auth_mode", Value: "account", Checked: wizard.AuthMode == "account", Class: ifThen(wizard.AuthMode == "account", "active", ""), InputAttrs: templ.Attributes{"data-unifi-auth": true}})
-		</div>
-		<div class="field-grid two" data-unifi-auth-panel="api-key" hidden?={ wizard.AuthMode == "account" }>
-			@components.Field(components.FieldProps{ID: "unifi-api-key", Label: "API Key", Help: "Create one in UniFi under Settings → Admins, or Settings → Integrations.", Input: templ.Attributes{"type": "password", "name": "api_key", "autocomplete": "new-password", "placeholder": ifThen(wizard.CredentialsConfigured, "Configured — leave blank to keep", "UniFi API key")}})
-		</div>
-		<div class="field-grid two" data-unifi-auth-panel="account" hidden?={ wizard.AuthMode != "account" }>
-			<label class="field-control"><span>Username</span><input name="username" value={ wizard.Username } autocomplete="off"/></label>
-			<label class="field-control"><span>Password</span><input type="password" name="password" autocomplete="new-password" placeholder={ ifThen(wizard.CredentialsConfigured, "Configured — leave blank to keep", "Local account password") }/></label>
-		</div>
-		<div class="wizard-heading compact"><span>@Icon("lock")</span><div><strong>Certificate Trust</strong><small>UniFi consoles ship a self-signed certificate.</small></div></div>
+		if wizard.Kind.Key == UniFiRouter.Key {
+			@unifiAuthFields(wizard)
+		} else {
+			@opnsenseAuthFields(wizard)
+		}
+		<div class="wizard-heading compact"><span>@Icon("lock")</span><div><strong>Certificate Trust</strong><small>{ ifThen(wizard.Kind.Key == UniFiRouter.Key, "UniFi consoles ship", "OPNsense ships") } a self-signed certificate.</small></div></div>
 		<div class="field-grid two">
-			<label class="field-control"><span>CA File (optional)</span><input name="tls_ca_file" value={ wizard.CAFile } placeholder="/etc/sable/unifi-ca.pem"/></label>
+			<label class="field-control"><span>CA File (optional)</span><input name="tls_ca_file" value={ wizard.CAFile } placeholder={ wizard.Kind.CAPlaceholder }/></label>
 			<label class="field-control checkbox"><input type="checkbox" name="tls_insecure" value="true" checked?={ wizard.Insecure }/><span>Skip certificate verification</span><small>Pin the issuer above, or accept it unverified on a trusted network.</small></label>
 		</div>
 		<div class="field-grid two">
-			@components.Field(components.FieldProps{ID: "unifi-timeout", Label: "Request Timeout (optional)", Help: "How long Sable waits for each controller reply, from 5s to 10m.", Input: templ.Attributes{"name": "timeout", "value": wizard.Timeout, "placeholder": "90s"}})
+			@components.Field(components.FieldProps{ID: wizard.Kind.IDFor("timeout"), Label: "Request Timeout (optional)", Help: "How long Sable waits for each " + wizard.Kind.Device + " reply, from 5s to 10m.", Input: templ.Attributes{"name": "timeout", "value": wizard.Timeout, "placeholder": wizard.Kind.DefaultTimeout}})
 		</div>
 	</section>
 }
 
-templ UniFiWizardNetworksStep(wizard UniFiWizardView) {
+templ unifiAuthFields(wizard RouterWizardView) {
+	<div class="unifi-auth-modes" data-unifi-auth-root>
+		@components.ChoiceCard(components.ChoiceCardProps{ID: "unifi-auth-api-key", Title: "API Key", Description: "Recommended", Radio: true, Name: "auth_mode", Value: "api-key", Checked: wizard.AuthMode != "account", Class: ifThen(wizard.AuthMode != "account", "active", ""), InputAttrs: templ.Attributes{"data-unifi-auth": true}})
+		@components.ChoiceCard(components.ChoiceCardProps{ID: "unifi-auth-account", Title: "Local Account", Description: "Older controllers", Radio: true, Name: "auth_mode", Value: "account", Checked: wizard.AuthMode == "account", Class: ifThen(wizard.AuthMode == "account", "active", ""), InputAttrs: templ.Attributes{"data-unifi-auth": true}})
+	</div>
+	<div class="field-grid two" data-unifi-auth-panel="api-key" hidden?={ wizard.AuthMode == "account" }>
+		@components.Field(components.FieldProps{ID: "unifi-api-key", Label: "API Key", Help: "Create one in UniFi under Settings → Admins, or Settings → Integrations.", Input: templ.Attributes{"type": "password", "name": "api_key", "autocomplete": "new-password", "placeholder": ifThen(wizard.CredentialsConfigured, "Configured — leave blank to keep", "UniFi API key")}})
+	</div>
+	<div class="field-grid two" data-unifi-auth-panel="account" hidden?={ wizard.AuthMode != "account" }>
+		<label class="field-control"><span>Username</span><input name="username" value={ wizard.Username } autocomplete="off"/></label>
+		<label class="field-control"><span>Password</span><input type="password" name="password" autocomplete="new-password" placeholder={ ifThen(wizard.CredentialsConfigured, "Configured — leave blank to keep", "Local account password") }/></label>
+	</div>
+}
+
+// opnsenseAuthFields asks for an API key and its secret. OPNsense grants a
+// key by page rather than by action, so the help names the pages to allow.
+templ opnsenseAuthFields(wizard RouterWizardView) {
+	<div class="field-grid two">
+		@components.Field(components.FieldProps{ID: "opnsense-api-key", Label: "API Key", Input: templ.Attributes{"type": "password", "name": "api_key", "autocomplete": "new-password", "placeholder": ifThen(wizard.CredentialsConfigured, "Configured — leave blank to keep", "OPNsense API key")}})
+		@components.Field(components.FieldProps{ID: "opnsense-api-secret", Label: "API Secret", Input: templ.Attributes{"type": "password", "name": "api_secret", "autocomplete": "new-password", "placeholder": ifThen(wizard.CredentialsConfigured, "Configured — leave blank to keep", "OPNsense API secret")}})
+	</div>
+	<div class="cluster-dialog-note compact">@Icon("info")<p><strong>Create a user just for Sable</strong><span>In OPNsense, add a user under System → Access → Users, create an API key for it, and allow only Status: Interfaces, Services: Dnsmasq DNS/DHCP: Settings, Services: DHCP: Kea(v4), Interfaces: Neighbors: Automatic discovery, Diagnostics: ARP Table, Diagnostics: NDP Table, and Lobby: Dashboard. OPNsense has no read-only keys, but Sable only ever reads.</span></p></div>
+}
+
+templ RouterWizardNetworksStep(wizard RouterWizardView) {
 	<input type="hidden" name="wizard_step" value="networks"/>
-	@UniFiWizardCarriedConnection(wizard)
+	@RouterWizardCarriedConnection(wizard)
 	<section class="wizard-panel compact">
-		<div class="wizard-heading compact"><span>@Icon("hash")</span><div><strong>Networks</strong><small>Choose the UniFi networks whose hosts should appear in DNS.</small></div></div>
-		@components.DataTable(components.DataTableProps{Caption: "UniFi networks available for synchronization", Class: "unifi-network-table", Columns: []components.DataTableColumn{{Label: "Sync"}, {Label: "Network"}, {Label: "Subnet"}, {Label: "Hosts", Class: "right-cell"}}}) {
+		<div class="wizard-heading compact"><span>@Icon("hash")</span><div><strong>{ capitalize(wizard.Kind.Network) }s</strong><small>{ "Choose the " + wizard.Kind.Name + " " + wizard.Kind.Network + "s whose hosts should appear in DNS." }</small></div></div>
+		@components.DataTable(components.DataTableProps{Caption: wizard.Kind.Name + " " + wizard.Kind.Network + "s available for synchronization", Class: "unifi-network-table", Columns: []components.DataTableColumn{{Label: "Sync"}, {Label: capitalize(wizard.Kind.Network)}, {Label: "Subnet"}, {Label: "Hosts", Class: "right-cell"}}}) {
 			for index, network := range wizard.Networks {
 				<tr>
-					<td><input id={ unifiNetworkFieldID(index) } type="checkbox" name="network" value={ network.ID } checked?={ network.Selected }/></td>
-					<td><label for={ unifiNetworkFieldID(index) }>{ network.Name }</label></td>
+					<td><input id={ wizard.Kind.IDFor("network-" + strconv.Itoa(index)) } type="checkbox" name="network" value={ network.ID } checked?={ network.Selected }/></td>
+					<td><label for={ wizard.Kind.IDFor("network-" + strconv.Itoa(index)) }>{ network.Name }</label></td>
 					<td><code class="muted-cell">{ ifThen(network.Subnet != "", network.Subnet, "—") }</code></td>
 					<td class="right-cell">{ fmt.Sprint(network.Hosts) }</td>
 				</tr>
@@ -1279,26 +1311,28 @@ templ UniFiWizardNetworksStep(wizard UniFiWizardView) {
 		<input type="hidden" name="sources_present" value="true"/>
 		<div class="wizard-heading compact"><span>@Icon("timer")</span><div><strong>What To Publish</strong><small>A reservation always wins when both describe the same device.</small></div></div>
 		<div class="field-grid two">
-			<label class="field-control checkbox"><input type="checkbox" name="source_reservations" value="true" checked?={ wizard.SyncReservations }/><span>Fixed-IP reservations</span></label>
-			<label class="field-control checkbox"><input type="checkbox" name="source_active" value="true" checked?={ wizard.SyncActive }/><span>Connected clients</span></label>
-			@components.Field(components.FieldProps{ID: "unifi-interval", Label: "Sync Interval", Help: "Duration of at least 30s; fixed y, mo, w, and d units are supported.", Input: templ.Attributes{"name": "interval", "value": wizard.Interval, "placeholder": "2m", "required": true}})
+			<label class="field-control checkbox"><input type="checkbox" name="source_reservations" value="true" checked?={ wizard.SyncReservations }/><span>{ ifThen(wizard.Kind.Key == UniFiRouter.Key, "Fixed-IP reservations", "Static DHCP mappings") }</span></label>
+			<label class="field-control checkbox"><input type="checkbox" name="source_active" value="true" checked?={ wizard.SyncActive }/><span>{ ifThen(wizard.Kind.Key == UniFiRouter.Key, "Connected clients", "Active DHCP leases") }</span></label>
+			@components.Field(components.FieldProps{ID: wizard.Kind.IDFor("interval"), Label: "Sync Interval", Help: "Duration of at least 30s; fixed y, mo, w, and d units are supported.", Input: templ.Attributes{"name": "interval", "value": wizard.Interval, "placeholder": "2m", "required": true}})
 		</div>
-		<div class="wizard-heading compact"><span>@Icon("sparkles")</span><div><strong>Insights</strong><small>Point out devices that never use Sable for DNS.</small></div></div>
-		<div class="field-grid two">
-			<label class="field-control checkbox"><input type="checkbox" name="find_devices" value="true" checked?={ wizard.FindDevices }/><span>Use UniFi to find devices, even if Sable doesn't publish their names</span><small>With this on, you can skip choosing networks above.</small></label>
-		</div>
+		if wizard.Kind.FindsDevices {
+			<div class="wizard-heading compact"><span>@Icon("sparkles")</span><div><strong>Insights</strong><small>{ ifThen(wizard.Kind.Key == UniFiRouter.Key, "Point out devices that never use Sable for DNS.", "Name devices and keep each one's addresses together.") }</small></div></div>
+			<div class="field-grid two">
+				<label class="field-control checkbox"><input type="checkbox" name="find_devices" value="true" checked?={ wizard.FindDevices }/><span>Use { wizard.Kind.Name } to find devices, even if Sable doesn't publish their names</span><small>With this on, you can skip choosing { wizard.Kind.Network }s above.</small></label>
+			</div>
+		}
 	</section>
 }
 
-templ UniFiWizardZonesStep(wizard UniFiWizardView) {
+templ RouterWizardZonesStep(wizard RouterWizardView) {
 	<input type="hidden" name="wizard_step" value="zones"/>
-	@UniFiWizardCarriedConnection(wizard)
-	@UniFiWizardCarriedPublishing(wizard)
+	@RouterWizardCarriedConnection(wizard)
+	@RouterWizardCarriedPublishing(wizard)
 	for _, id := range wizard.Selected {
 		<input type="hidden" name="network" value={ id }/>
 	}
 	<section class="wizard-panel compact">
-		<div class="wizard-heading compact"><span>@Icon("globe")</span><div><strong>Zones</strong><small>Map each network to a zone. Sable creates any zone that does not exist yet, and <code>host.network.zone</code> keeps names apart when several networks share one.</small></div></div>
+		<div class="wizard-heading compact"><span>@Icon("globe")</span><div><strong>Zones</strong><small>Map each { wizard.Kind.Network } to a zone. Sable creates any zone that does not exist yet, and <code>host.network.zone</code> keeps names apart when several networks share one.</small></div></div>
 		<div class="unifi-zone-rows" data-unifi-zone-rows>
 			for index, network := range wizard.Networks {
 				<article class="unifi-zone-row" data-unifi-zone-row>
@@ -1326,7 +1360,7 @@ templ UniFiWizardZonesStep(wizard UniFiWizardView) {
 						if len(network.ReverseZones) > 0 {
 							<small>Into { strings.Join(network.ReverseZones, ", ") }</small>
 						} else {
-							<small>This network reports no subnet, so no reverse zone can be derived.</small>
+							<small>This { wizard.Kind.Network } reports no subnet, so no reverse zone can be derived.</small>
 						}
 					</label>
 				</article>
@@ -1340,10 +1374,10 @@ templ UniFiWizardZonesStep(wizard UniFiWizardView) {
 	</section>
 }
 
-templ UniFiWizardReviewStep(wizard UniFiWizardView) {
+templ RouterWizardReviewStep(wizard RouterWizardView) {
 	<input type="hidden" name="wizard_step" value="review"/>
-	@UniFiWizardCarriedConnection(wizard)
-	@UniFiWizardCarriedPublishing(wizard)
+	@RouterWizardCarriedConnection(wizard)
+	@RouterWizardCarriedPublishing(wizard)
 	for _, id := range wizard.Selected {
 		<input type="hidden" name="network" value={ id }/>
 	}
@@ -1361,14 +1395,14 @@ templ UniFiWizardReviewStep(wizard UniFiWizardView) {
 	<section class="wizard-panel compact">
 		<div class="wizard-heading compact"><span>@Icon("list")</span><div><strong>Review</strong><small>This is exactly what the first synchronization will do.</small></div></div>
 		if len(wizard.Networks) == 0 {
-			<div class="cluster-dialog-note compact">@Icon("info")<p><strong>Sable won't publish any records</strong><span>It reads UniFi's clients so Insights can point out devices that never use Sable for DNS.</span></p></div>
+			<div class="cluster-dialog-note compact">@Icon("info")<p><strong>Sable won't publish any records</strong><span>It reads { wizard.Kind.Name }'s clients so Insights can point out devices that never use Sable for DNS.</span></p></div>
 		} else {
-			@unifiReviewPlan(wizard)
+			@routerReviewPlan(wizard)
 		}
 	</section>
 }
 
-templ unifiReviewPlan(wizard UniFiWizardView) {
+templ routerReviewPlan(wizard RouterWizardView) {
 	@components.FactList(components.FactListProps{Class: "integration-facts"}) {
 		@components.Fact(components.FactProps{Label: "Hosts", Value: fmt.Sprint(wizard.Plan.Hosts)})
 		@components.Fact(components.FactProps{Label: "Added", Value: fmt.Sprint(len(wizard.Plan.Added))})
@@ -1381,17 +1415,17 @@ templ unifiReviewPlan(wizard UniFiWizardView) {
 	if wizard.Plan.Empty {
 		<div class="cluster-dialog-note compact">@Icon("info")<p><strong>Nothing to change</strong><span>Every record these networks produce already exists.</span></p></div>
 	}
-	@UniFiPlanRecords("Records to add", wizard.Plan.Added)
-	@UniFiPlanRecords("Records to update", wizard.Plan.Updated)
-	@UniFiPlanRecords("Records to remove", wizard.Plan.Removed)
-	@UniFiPlanRecords("Everything this mapping publishes", wizard.Plan.Publishing)
-	@UniFiSkippedList(wizard.Plan.Skipped)
-	<div class="cluster-dialog-note">@Icon("info")<p><strong>Records Sable publishes are marked as UniFi-owned</strong><span>Synchronization only ever changes records it owns, so anything you add by hand in these zones is left alone.</span></p></div>
+	@RouterPlanRecords("Records to add", wizard.Plan.Added)
+	@RouterPlanRecords("Records to update", wizard.Plan.Updated)
+	@RouterPlanRecords("Records to remove", wizard.Plan.Removed)
+	@RouterPlanRecords("Everything this mapping publishes", wizard.Plan.Publishing)
+	@RouterSkippedList(wizard.Plan.Skipped)
+	<div class="cluster-dialog-note">@Icon("info")<p><strong>Records Sable publishes are marked as { wizard.Kind.Name }-owned</strong><span>Synchronization only ever changes records it owns, so anything you add by hand in these zones is left alone.</span></p></div>
 }
 
-// UniFiSkippedList explains each host or network that produced no record, in
+// RouterSkippedList explains each host or network that produced no record, in
 // the wizard's preview and on the status panel after every sync.
-templ UniFiSkippedList(entries []string) {
+templ RouterSkippedList(entries []string) {
 	if len(entries) > 0 {
 		<details class="unifi-skipped"><summary>{ countLabel(uint64(len(entries)), "entry", "entries") } produced no record</summary><ul>
 			for _, entry := range entries {
@@ -1401,7 +1435,7 @@ templ UniFiSkippedList(entries []string) {
 	}
 }
 
-templ UniFiPlanRecords(title string, records []UniFiPlanRecordView) {
+templ RouterPlanRecords(title string, records []RouterPlanRecordView) {
 	if len(records) > 0 {
 		<details class="unifi-plan-records" open?={ len(records) <= 12 }>
 			<summary>{ fmt.Sprintf("%s (%d)", title, len(records)) }</summary>
@@ -1414,11 +1448,11 @@ templ UniFiPlanRecords(title string, records []UniFiPlanRecordView) {
 	}
 }
 
-// UniFiWizardCarriedConnection re-posts the connection choices on every step.
+// RouterWizardCarriedConnection re-posts the connection choices on every step.
 // Secrets are deliberately absent: the connection step seals them in the vault
 // and later steps read them back from there.
-templ UniFiWizardCarriedConnection(wizard UniFiWizardView) {
-	<input type="hidden" name="controller_url" value={ wizard.ControllerURL }/>
+templ RouterWizardCarriedConnection(wizard RouterWizardView) {
+	<input type="hidden" name="controller_url" value={ wizard.URL }/>
 	<input type="hidden" name="site" value={ wizard.Site }/>
 	<input type="hidden" name="auth_mode" value={ wizard.AuthMode }/>
 	<input type="hidden" name="username" value={ wizard.Username }/>
@@ -1429,9 +1463,9 @@ templ UniFiWizardCarriedConnection(wizard UniFiWizardView) {
 	}
 }
 
-// UniFiWizardCarriedPublishing re-posts the publishing choices on the steps
+// RouterWizardCarriedPublishing re-posts the publishing choices on the steps
 // after the one that collects them.
-templ UniFiWizardCarriedPublishing(wizard UniFiWizardView) {
+templ RouterWizardCarriedPublishing(wizard RouterWizardView) {
 	<input type="hidden" name="sources_present" value="true"/>
 	<input type="hidden" name="interval" value={ wizard.Interval }/>
 	if wizard.SyncReservations {
@@ -1445,12 +1479,12 @@ templ UniFiWizardCarriedPublishing(wizard UniFiWizardView) {
 	}
 }
 
-templ UniFiWizardFooter(wizard UniFiWizardView) {
+templ RouterWizardFooter(wizard RouterWizardView) {
 	<div class="dialog-footer wizard-footer">
 		@components.Button(components.ButtonProps{Label: "Cancel", Variant: components.ButtonOutline, Href: "/integrations"})
 		<div class="wizard-footer-advance">
-			if UniFiWizardSteps.Previous(wizard.Step, wizard.SkipsStep) != "" {
-				@components.Button(components.ButtonProps{Label: "Back", Icon: "arrow-left", Variant: components.ButtonOutline, Type: "submit", Attrs: templ.Attributes{"name": "wizard_target", "value": UniFiWizardSteps.Previous(wizard.Step, wizard.SkipsStep), "formnovalidate": true}})
+			if RouterWizardSteps.Previous(wizard.Step, wizard.SkipsStep) != "" {
+				@components.Button(components.ButtonProps{Label: "Back", Icon: "arrow-left", Variant: components.ButtonOutline, Type: "submit", Attrs: templ.Attributes{"name": "wizard_target", "value": RouterWizardSteps.Previous(wizard.Step, wizard.SkipsStep), "formnovalidate": true}})
 			}
 			if wizard.Step == "review" {
 				@components.Button(components.ButtonProps{Label: "Enable Synchronization", Icon: "check", Type: "submit"})
@@ -1472,15 +1506,24 @@ func unifiNextLabel(step string) string {
 	}
 }
 
-func unifiStepProblem(step string) string {
+func unifiStepProblem(kind RouterKind, step string) string {
 	switch step {
 	case "networks":
-		return "Choose at least one network"
+		return "Choose at least one " + kind.Network
 	case "zones":
 		return "Check the zone mapping"
 	default:
-		return "Could not reach the controller"
+		return "Could not reach the " + kind.Device
 	}
+}
+
+// capitalize upper-cases a word's first letter, for a router's device or
+// network word at the start of a label.
+func capitalize(word string) string {
+	if word == "" {
+		return word
+	}
+	return strings.ToUpper(word[:1]) + word[1:]
 }
 
 // unifiStatusPoll tightens the refresh while a synchronization is in flight so
@@ -1612,10 +1655,6 @@ func unifiStatusPoll(running bool) string {
 	return "every 10s"
 }
 
-func unifiNetworkFieldID(index int) string {
-	return "unifi-network-" + strconv.Itoa(index)
-}
-
 func unifiRowTTL(ttl uint32) uint32 {
 	if ttl == 0 {
 		return 300
@@ -1623,7 +1662,7 @@ func unifiRowTTL(ttl uint32) uint32 {
 	return ttl
 }
 
-func unifiBadgeTone(view UniFiAppView) components.BadgeTone {
+func unifiBadgeTone(view RouterAppView) components.BadgeTone {
 	switch {
 	case !view.Configured:
 		return components.BadgeNeutral
@@ -1636,7 +1675,7 @@ func unifiBadgeTone(view UniFiAppView) components.BadgeTone {
 	}
 }
 
-func unifiBadgeLabel(view UniFiAppView) string {
+func unifiBadgeLabel(view RouterAppView) string {
 	switch {
 	case !view.Available:
 		return "Unavailable"
@@ -1651,14 +1690,18 @@ func unifiBadgeLabel(view UniFiAppView) string {
 	}
 }
 
-func unifiSourceLabel(view UniFiAppView) string {
+func unifiSourceLabel(view RouterAppView) string {
+	reservations, active := "Reservations", "connected clients"
+	if view.Kind.Key == OPNsenseRouter.Key {
+		reservations, active = "Static mappings", "active leases"
+	}
 	switch {
 	case view.SyncReservations && view.SyncActive:
-		return "Reservations and connected clients"
+		return reservations + " and " + active
 	case view.SyncReservations:
-		return "Reservations only"
+		return reservations + " only"
 	case view.SyncActive:
-		return "Connected clients only"
+		return capitalize(active) + " only"
 	default:
 		return "Nothing selected"
 	}

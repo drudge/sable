@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ import (
 	"github.com/drudge/sable/internal/dnsprovider"
 	"github.com/drudge/sable/internal/durationfmt"
 	"github.com/drudge/sable/internal/forwarding"
+	"github.com/drudge/sable/internal/opnsense"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/unifi"
 )
 
@@ -73,9 +76,9 @@ const (
 	defaultACMERenewBefore        = 30 * 24 * time.Hour
 	defaultHostTTL                = 300
 	defaultUniFiSite              = "default"
-	defaultUniFiInterval          = 2 * time.Minute
-	minimumUniFiInterval          = 30 * time.Second
-	defaultUniFiRecordTTL         = 300
+	defaultRouterInterval         = 2 * time.Minute
+	minimumRouterInterval         = 30 * time.Second
+	defaultRouterRecordTTL        = 300
 	defaultDynamicDNSInterval     = 5 * time.Minute
 	minimumDynamicDNSInterval     = time.Minute
 	defaultDynamicDNSRecordTTL    = 600
@@ -138,6 +141,7 @@ type Config struct {
 	EncryptedDNS EncryptedDNS `toml:"encrypted_dns"`
 	DynamicDNS   DynamicDNS   `toml:"dynamic_dns"`
 	UniFi        UniFi        `toml:"unifi"`
+	OPNsense     OPNsense     `toml:"opnsense,omitempty"`
 	DHCP         DHCP         `toml:"dhcp,omitempty"`
 	OIDC         OIDC         `toml:"oidc"`
 	MCP          MCP          `toml:"mcp"`
@@ -470,35 +474,52 @@ func (settings DynamicDNS) AllRecords() []DynamicDNSRecord {
 	return records
 }
 
+// RouterSync holds the settings every router integration shares: how often
+// to read the router, what to publish, and which of its networks go into
+// which zones. UniFi and OPNsense embed it, so its keys sit directly in their
+// own sections.
+type RouterSync struct {
+	Enabled  bool            `toml:"enabled"`
+	Interval Duration        `toml:"interval"`
+	Sources  []string        `toml:"sources"`
+	CAFile   string          `toml:"tls_ca_file"`
+	Insecure bool            `toml:"tls_insecure"`
+	Networks []RouterNetwork `toml:"networks"`
+
+	// FindDevices reads the router's clients for Insights even when no
+	// network is mapped to a zone, so Sable can tell which devices never ask
+	// it anything without publishing their names.
+	FindDevices bool `toml:"find_devices"`
+
+	// Timeout limits each request to the router. Zero means the router's
+	// own default, and the key is left out of the file then, so a node that
+	// predates it can still read a replicated configuration.
+	Timeout Duration `toml:"timeout,omitempty"`
+}
+
 // UniFi configures the host synchronizer that publishes UniFi networks,
 // reservations, and connected clients as authoritative records. Controller
 // credentials are encrypted in the secret vault and are deliberately never
 // serialized to TOML.
 type UniFi struct {
-	Enabled       bool           `toml:"enabled"`
-	ControllerURL string         `toml:"controller_url"`
-	Site          string         `toml:"site"`
-	Interval      Duration       `toml:"interval"`
-	Sources       []string       `toml:"sources"`
-	CAFile        string         `toml:"tls_ca_file"`
-	Insecure      bool           `toml:"tls_insecure"`
-	Networks      []UniFiNetwork `toml:"networks"`
-
-	// FindDevices reads the controller's clients for Insights even when no
-	// network is mapped to a zone, so Sable can tell which devices never ask
-	// it anything without publishing their names.
-	FindDevices bool `toml:"find_devices"`
-
-	// Timeout limits each request to the controller. Zero means
-	// unifi.DefaultRequestTimeout, and the key is left out of the file then,
-	// so a node that predates it can still read a replicated configuration.
-	Timeout Duration `toml:"timeout,omitempty"`
+	RouterSync
+	ControllerURL string `toml:"controller_url"`
+	Site          string `toml:"site"`
 }
 
-// UniFiNetwork maps one UniFi network onto a Sable zone. The identifier is the
-// controller's own network id, which survives renames; the name is cached for
+// OPNsense configures the host synchronizer that publishes an OPNsense
+// firewall's DHCP leases and reservations. The API key and secret live in the
+// secret vault, like the UniFi credentials. The section is left out of the
+// file until it is set up, because a node that predates it rejects the key.
+type OPNsense struct {
+	RouterSync
+	URL string `toml:"url"`
+}
+
+// RouterNetwork maps one router network onto a Sable zone. The identifier is
+// the router's own network id, which survives renames; the name is cached for
 // display and for the {{network}} placeholder.
-type UniFiNetwork struct {
+type RouterNetwork struct {
 	ID               string `toml:"id"`
 	Name             string `toml:"name"`
 	Zone             string `toml:"zone"`
@@ -509,25 +530,33 @@ type UniFiNetwork struct {
 }
 
 // DisplayName names the mapping in logs and console messages, falling back to
-// the controller identifier when the cached name is missing.
-func (network UniFiNetwork) DisplayName() string {
+// the router's identifier when the cached name is missing.
+func (network RouterNetwork) DisplayName() string {
 	if network.Name != "" {
 		return network.Name
 	}
 	return network.ID
 }
 
+// Router returns the shared settings, so code written for any router can
+// reach them through UniFi and OPNsense alike.
+func (settings RouterSync) Router() RouterSync { return settings }
+
 // SyncsReservations reports whether configured fixed-IP reservations are
 // published.
-func (unifi UniFi) SyncsReservations() bool { return slices.Contains(unifi.Sources, "reservations") }
+func (settings RouterSync) SyncsReservations() bool {
+	return slices.Contains(settings.Sources, "reservations")
+}
 
 // SyncsActiveClients reports whether currently connected clients are published.
-func (unifi UniFi) SyncsActiveClients() bool { return slices.Contains(unifi.Sources, "active") }
+func (settings RouterSync) SyncsActiveClients() bool {
+	return slices.Contains(settings.Sources, "active")
+}
 
 // ActiveNetworks returns the mappings that are switched on.
-func (unifi UniFi) ActiveNetworks() []UniFiNetwork {
-	networks := make([]UniFiNetwork, 0, len(unifi.Networks))
-	for _, network := range unifi.Networks {
+func (settings RouterSync) ActiveNetworks() []RouterNetwork {
+	networks := make([]RouterNetwork, 0, len(settings.Networks))
+	for _, network := range settings.Networks {
 		if network.Enabled {
 			networks = append(networks, network)
 		}
@@ -535,15 +564,19 @@ func (unifi UniFi) ActiveNetworks() []UniFiNetwork {
 	return networks
 }
 
-// Runnable reports whether the synchronizer has enough configuration to do
-// anything at all: a network to publish, or devices to find.
-func (unifi UniFi) Runnable() bool {
-	return unifi.Enabled && unifi.ControllerURL != "" && (unifi.Publishes() || unifi.FindDevices)
-}
-
 // Publishes reports whether the synchronizer writes records, which it does
 // once at least one network is mapped to a zone.
-func (unifi UniFi) Publishes() bool { return len(unifi.ActiveNetworks()) > 0 }
+func (settings RouterSync) Publishes() bool { return len(settings.ActiveNetworks()) > 0 }
+
+// active reports whether the synchronizer has anything to do once it can
+// reach the router: a network to publish, or devices to find.
+func (settings RouterSync) active() bool {
+	return settings.Enabled && (settings.Publishes() || settings.FindDevices)
+}
+
+// Runnable reports whether the synchronizer has enough configuration to do
+// anything at all.
+func (unifi UniFi) Runnable() bool { return unifi.active() && unifi.ControllerURL != "" }
 
 // RequestTimeout is how long each controller request may take.
 func (settings UniFi) RequestTimeout() time.Duration {
@@ -551,6 +584,18 @@ func (settings UniFi) RequestTimeout() time.Duration {
 		return settings.Timeout.Duration
 	}
 	return unifi.DefaultRequestTimeout
+}
+
+// Runnable reports whether the synchronizer has enough configuration to do
+// anything at all.
+func (settings OPNsense) Runnable() bool { return settings.active() && settings.URL != "" }
+
+// RequestTimeout is how long each firewall request may take.
+func (settings OPNsense) RequestTimeout() time.Duration {
+	if settings.Timeout.Duration > 0 {
+		return settings.Timeout.Duration
+	}
+	return opnsense.DefaultRequestTimeout
 }
 
 type Security struct {
@@ -665,7 +710,7 @@ func Defaults() Config {
 		},
 		UniFi: UniFi{
 			Site:     defaultUniFiSite,
-			Interval: Duration{Duration: defaultUniFiInterval},
+			Interval: Duration{Duration: defaultRouterInterval},
 			Sources:  []string{"reservations", "active"},
 		},
 		OIDC: DefaultOIDC(),
@@ -755,6 +800,7 @@ func (configuration Config) Validate() error {
 	validationErrors = append(validationErrors, configuration.DynamicDNS.validate()...)
 	validationErrors = append(validationErrors, configuration.MCP.validate()...)
 	validationErrors = append(validationErrors, configuration.UniFi.validate()...)
+	validationErrors = append(validationErrors, configuration.OPNsense.validate()...)
 	validationErrors = append(validationErrors, configuration.DHCP.validate()...)
 	validationErrors = append(validationErrors, configuration.OIDC.validate()...)
 	for _, problem := range configuration.Insights.Findings.Problems() {
@@ -1271,27 +1317,58 @@ func (settings UniFi) Validate() error {
 }
 
 func (settings UniFi) validate() []error {
-	var validationErrors []error
-	if settings.Interval.Duration < minimumUniFiInterval {
-		validationErrors = append(validationErrors, fmt.Errorf("unifi.interval must be at least %s", minimumUniFiInterval))
-	}
-	if timeout := settings.Timeout.Duration; timeout != 0 && (timeout < MinimumUniFiTimeout || timeout > MaximumUniFiTimeout) {
-		validationErrors = append(validationErrors, fmt.Errorf("unifi.timeout must be between %s and %s", Duration{MinimumUniFiTimeout}, Duration{MaximumUniFiTimeout}))
-	}
-	for _, source := range settings.Sources {
-		if source != "reservations" && source != "active" {
-			validationErrors = append(validationErrors, fmt.Errorf("unifi.sources contains unsupported source %q", source))
-		}
-	}
+	validationErrors := settings.RouterSync.validate("unifi")
 	if settings.Enabled {
 		if settings.ControllerURL == "" {
 			validationErrors = append(validationErrors, errors.New("unifi.controller_url is required when unifi.enabled is true"))
-		} else if parsed, err := url.Parse(settings.ControllerURL); err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		} else if !absoluteWebURL(settings.ControllerURL) {
 			validationErrors = append(validationErrors, errors.New("unifi.controller_url must be an absolute http or https URL"))
 		}
-		if len(settings.Sources) == 0 {
-			validationErrors = append(validationErrors, errors.New("unifi.sources must contain reservations, active, or both"))
+	}
+	return validationErrors
+}
+
+// Validate reports every problem with the OPNsense settings.
+func (settings OPNsense) Validate() error {
+	return errors.Join(settings.validate()...)
+}
+
+func (settings OPNsense) validate() []error {
+	if reflect.ValueOf(settings).IsZero() {
+		return nil
+	}
+	validationErrors := settings.RouterSync.validate("opnsense")
+	if settings.Enabled {
+		if settings.URL == "" {
+			validationErrors = append(validationErrors, errors.New("opnsense.url is required when opnsense.enabled is true"))
+		} else if !absoluteWebURL(settings.URL) {
+			validationErrors = append(validationErrors, errors.New("opnsense.url must be an absolute http or https URL"))
 		}
+	}
+	return validationErrors
+}
+
+func absoluteWebURL(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https")
+}
+
+// validate checks the shared router settings, naming each key under section.
+func (settings RouterSync) validate(section string) []error {
+	var validationErrors []error
+	if settings.Interval.Duration < minimumRouterInterval {
+		validationErrors = append(validationErrors, fmt.Errorf("%s.interval must be at least %s", section, minimumRouterInterval))
+	}
+	if timeout := settings.Timeout.Duration; timeout != 0 && (timeout < MinimumUniFiTimeout || timeout > MaximumUniFiTimeout) {
+		validationErrors = append(validationErrors, fmt.Errorf("%s.timeout must be between %s and %s", section, Duration{MinimumUniFiTimeout}, Duration{MaximumUniFiTimeout}))
+	}
+	for _, source := range settings.Sources {
+		if source != "reservations" && source != "active" {
+			validationErrors = append(validationErrors, fmt.Errorf("%s.sources contains unsupported source %q", section, source))
+		}
+	}
+	if settings.Enabled && len(settings.Sources) == 0 {
+		validationErrors = append(validationErrors, fmt.Errorf("%s.sources must contain reservations, active, or both", section))
 	}
 	// A zone reached by more than one network needs the network in its names,
 	// or two devices with the same hostname on different VLANs overwrite one
@@ -1302,11 +1379,11 @@ func (settings UniFi) validate() []error {
 	}
 	seenIDs := make(map[string]struct{}, len(settings.Networks))
 	for index, network := range settings.Networks {
-		field := fmt.Sprintf("unifi.networks[%d]", index)
+		field := fmt.Sprintf("%s.networks[%d]", section, index)
 		if network.ID == "" {
 			validationErrors = append(validationErrors, fmt.Errorf("%s.id is required", field))
 		} else if _, duplicate := seenIDs[network.ID]; duplicate {
-			validationErrors = append(validationErrors, fmt.Errorf("duplicate unifi network mapping %q", network.ID))
+			validationErrors = append(validationErrors, fmt.Errorf("duplicate %s network mapping %q", section, network.ID))
 		}
 		seenIDs[network.ID] = struct{}{}
 		if network.Zone == "" {
@@ -1314,7 +1391,7 @@ func (settings UniFi) validate() []error {
 		} else if _, err := dnsname.Normalize(network.Zone); err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("%s.zone: %w", field, err))
 		}
-		template, err := unifi.ParseTemplate(network.HostnameTemplate)
+		template, err := routers.ParseTemplate(network.HostnameTemplate)
 		if err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("%s.hostname_template: %w", field, err))
 			continue
@@ -1448,6 +1525,7 @@ func (configuration *Config) normalize() {
 	configuration.MCP.Group = strings.TrimSpace(configuration.MCP.Group)
 	configuration.normalizeDynamicDNS()
 	configuration.normalizeUniFi()
+	configuration.normalizeOPNsense()
 	configuration.DHCP.Normalize()
 	configuration.normalizeInsights()
 	configuration.Security.SecretKeyFile = strings.TrimSpace(configuration.Security.SecretKeyFile)
@@ -1723,8 +1801,23 @@ func (configuration *Config) normalizeUniFi() {
 	if settings.Site == "" {
 		settings.Site = defaultUniFiSite
 	}
+	settings.normalize()
+}
+
+// normalizeOPNsense tidies a set-up OPNsense section. One never set up is
+// left empty, so it stays out of the file.
+func (configuration *Config) normalizeOPNsense() {
+	settings := &configuration.OPNsense
+	settings.URL = strings.TrimRight(strings.TrimSpace(settings.URL), "/")
+	if reflect.ValueOf(*settings).IsZero() {
+		return
+	}
+	settings.normalize()
+}
+
+func (settings *RouterSync) normalize() {
 	if settings.Interval.Duration <= 0 {
-		settings.Interval.Duration = defaultUniFiInterval
+		settings.Interval.Duration = defaultRouterInterval
 	}
 	settings.CAFile = strings.TrimSpace(settings.CAFile)
 	sources := make([]string, 0, len(settings.Sources))
@@ -1743,13 +1836,13 @@ func (configuration *Config) normalizeUniFi() {
 		network.Zone = normalizeDomain(network.Zone)
 		network.HostnameTemplate = strings.TrimSpace(network.HostnameTemplate)
 		if network.HostnameTemplate == "" {
-			network.HostnameTemplate = unifi.DefaultHostnameTemplate
+			network.HostnameTemplate = routers.DefaultHostnameTemplate
 		}
 		if network.TTL == 0 {
-			network.TTL = defaultUniFiRecordTTL
+			network.TTL = defaultRouterRecordTTL
 		}
 	}
-	slices.SortFunc(settings.Networks, func(left, right UniFiNetwork) int {
+	slices.SortFunc(settings.Networks, func(left, right RouterNetwork) int {
 		if compared := strings.Compare(left.Zone, right.Zone); compared != 0 {
 			return compared
 		}

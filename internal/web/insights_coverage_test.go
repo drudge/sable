@@ -11,7 +11,7 @@ import (
 
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/insights/devices"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 // silentTestServer is the Insights test server with UniFi finding devices: a
@@ -26,19 +26,19 @@ func silentTestServer(t *testing.T) insightsTestServer {
 			Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
 		}
 	})
-	guest := unifi.Network{
+	guest := routers.Network{
 		ID: "net-guest", Name: "Guest", Gateway: netip.MustParseAddr("10.0.50.1"), DHCP: true,
 		DHCPDNS: []netip.Addr{netip.MustParseAddr("1.1.1.1")},
 	}
-	lan := unifi.Network{ID: "net-lan", Name: "Default", Gateway: netip.MustParseAddr("10.0.0.1"), DHCP: true, DHCPDNS: []netip.Addr{netip.MustParseAddr("10.0.0.53")}}
-	station := func(mac, name, network, address string, bytes uint64) unifi.Station {
-		return unifi.Station{MAC: mac, Name: name, NetworkID: network, Address: netip.MustParseAddr(address), Uptime: 48 * time.Hour, Bytes: bytes}
+	lan := routers.Network{ID: "net-lan", Name: "Default", Gateway: netip.MustParseAddr("10.0.0.1"), DHCP: true, DHCPDNS: []netip.Addr{netip.MustParseAddr("10.0.0.53")}}
+	station := func(mac, name, network, address string, bytes uint64) routers.Station {
+		return routers.Station{MAC: mac, Name: name, NetworkID: network, Address: netip.MustParseAddr(address), Uptime: 48 * time.Hour, Bytes: bytes}
 	}
 	read := func(at time.Time, bytes uint64) {
 		t.Helper()
-		inventory := unifi.Inventory{
-			Networks: []unifi.Network{lan, guest},
-			Stations: []unifi.Station{
+		inventory := routers.Inventory{
+			Networks: []routers.Network{lan, guest},
+			Stations: []routers.Station{
 				station("52:54:00:aa:bb:01", "Living Room TV", "net-guest", "10.0.50.20", bytes),
 				station("3c:22:fb:01:02:03", "Laptop", "net-lan", "10.0.0.5", bytes),
 			},

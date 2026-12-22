@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 // Each read replaces the last one's networks and stations, and adds to each
@@ -17,23 +17,23 @@ func TestUniFiReadingKeepsLatestReadAndHourlyTraffic(t *testing.T) {
 	store := openIdentityStore(t)
 	ctx := context.Background()
 	start := time.Date(2026, 9, 20, 10, 5, 0, 0, time.UTC)
-	network := unifi.Network{
+	network := routers.Network{
 		ID: "net-guest", Name: "Guest", Gateway: netip.MustParseAddr("10.0.50.1"), DHCP: true,
 		DHCPDNS: []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("1.0.0.1")},
 	}
-	station := func(bytes uint64, uptime time.Duration) unifi.Station {
-		return unifi.Station{
+	station := func(bytes uint64, uptime time.Duration) routers.Station {
+		return routers.Station{
 			MAC: "aa:bb:cc:00:00:01", Address: netip.MustParseAddr("10.0.50.20"),
 			IPv6: []netip.Addr{netip.MustParseAddr("2001:db8::20")}, NetworkID: "net-guest",
 			Uptime: uptime, Bytes: bytes, LastSeen: start,
 		}
 	}
-	old := unifi.Inventory{Stations: []unifi.Station{{MAC: "aa:bb:cc:00:00:09", Address: netip.MustParseAddr("10.0.50.99")}}}
+	old := routers.Inventory{Stations: []routers.Station{{MAC: "aa:bb:cc:00:00:09", Address: netip.MustParseAddr("10.0.50.99")}}}
 	if err := store.RecordUniFiReading(ctx, old, start.Add(-9*24*time.Hour)); err != nil {
 		t.Fatalf("record old reading: %v", err)
 	}
 	for index, moment := range []time.Time{start, start.Add(20 * time.Minute), start.Add(time.Hour)} {
-		inventory := unifi.Inventory{Networks: []unifi.Network{network}, Stations: []unifi.Station{station(uint64(index+1)*1000, 48*time.Hour+moment.Sub(start))}}
+		inventory := routers.Inventory{Networks: []routers.Network{network}, Stations: []routers.Station{station(uint64(index+1)*1000, 48*time.Hour+moment.Sub(start))}}
 		if err := store.RecordUniFiReading(ctx, inventory, moment); err != nil {
 			t.Fatalf("record reading %d: %v", index, err)
 		}
@@ -82,7 +82,7 @@ func TestUniFiReadingFollowsTheInsightsSwitch(t *testing.T) {
 	store := openIdentityStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
-	inventory := unifi.Inventory{Stations: []unifi.Station{{MAC: "aa:bb:cc:00:00:01", Address: netip.MustParseAddr("10.0.50.20"), Bytes: 5}}}
+	inventory := routers.Inventory{Stations: []routers.Station{{MAC: "aa:bb:cc:00:00:01", Address: netip.MustParseAddr("10.0.50.20"), Bytes: 5}}}
 	store.SetClientTracking(false)
 	if err := store.RecordUniFiReading(ctx, inventory, now); err != nil {
 		t.Fatal(err)

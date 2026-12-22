@@ -8,8 +8,8 @@ import (
 
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dnsname"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/store"
-	"github.com/drudge/sable/internal/unifi"
 	"github.com/drudge/sable/internal/zone"
 )
 
@@ -161,7 +161,7 @@ var dhcpRefusedLeaseLabels = map[string]bool{"wpad": true, "isatap": true}
 // reserved, to the one DNS label it publishes. Empty means it publishes
 // nothing. The engine answers the client FQDN option with the same rule.
 func dhcpLabel(name string, reserved bool) string {
-	label := unifi.SanitizeLabel(name)
+	label := routers.SanitizeLabel(name)
 	if !reserved && dhcpRefusedLeaseLabels[label] {
 		return ""
 	}
@@ -181,7 +181,7 @@ func (plan dhcpNamePlan) add(name dhcpName, pointer bool) {
 	}
 	forward := plan.ensure(name.domain, name.ttl)
 	forward.records = append(forward.records, zone.Record{
-		Name: unifi.RelativeOwner(name.fqdn, name.domain), Type: "A",
+		Name: routers.RelativeOwner(name.fqdn, name.domain), Type: "A",
 		Value: name.address.String(), TTL: name.ttl, Source: zone.SourceDHCP,
 	})
 	if !pointer || name.reverse == "" {
@@ -193,7 +193,7 @@ func (plan dhcpNamePlan) add(name dhcpName, pointer bool) {
 	}
 	reverse := plan.ensure(name.reverse, name.ttl)
 	reverse.records = append(reverse.records, zone.Record{
-		Name: unifi.RelativeOwner(owner, name.reverse), Type: "PTR",
+		Name: routers.RelativeOwner(owner, name.reverse), Type: "PTR",
 		Value: name.fqdn + ".", TTL: name.ttl, Source: zone.SourceDHCP,
 	})
 }
@@ -208,29 +208,29 @@ func (plan dhcpNamePlan) ensure(name string, ttl uint32) *desiredZone {
 }
 
 func compareZoneRecords(left, right zone.Record) int {
-	return compareUniFiPlanRecords(planRecord("", left), planRecord("", right))
+	return comparePlanRecords(planRecord("", left), planRecord("", right))
 }
 
 // planDHCPZones writes the wanted DHCP records into the zone list and reports
 // what changed. The collision order is: a hand-authored record, then a
-// reservation, then a UniFi record, then a lease. Records with another
+// reservation, then a router's record (UniFi or OPNsense), then a lease. Records with another
 // source are never touched. Forward zones go first so a PTR is published only
 // for a name that got its address (RFC 1912 §2.1). Every zone the plan no
 // longer covers loses its DHCP records, so turning DHCP off or moving a scope
 // to another domain leaves nothing behind. A zone whose records didn't change
 // keeps its serial, so a renewal never publishes a revision.
-func planDHCPZones(zones *[]zone.Zone, wanted dhcpNamePlan, now time.Time) unifi.Plan {
-	var plan unifi.Plan
-	forwardNames, reverseNames := splitUniFiZoneNames(wanted.zones)
+func planDHCPZones(zones *[]zone.Zone, wanted dhcpNamePlan, now time.Time) routers.Plan {
+	var plan routers.Plan
+	forwardNames, reverseNames := splitZoneNames(wanted.zones)
 	published := make(map[string]bool)
 	for _, name := range forwardNames {
 		entry := wanted.zones[name]
-		target := writableUniFiZone(zones, entry, true, now, &plan)
+		target := writableZone(zones, entry, true, now, &plan)
 		if target == nil {
 			continue
 		}
-		records := unclaimedUniFiRecords(*target, entry.records, now, &plan)
-		records = wanted.yieldToUniFi(*target, records, &plan)
+		records := unclaimedRecords(*target, entry.records, zone.SourceDHCP, now, &plan)
+		records = wanted.yieldToRouters(*target, records, &plan)
 		for _, record := range records {
 			if fqdn, err := zone.RecordFQDN(name, record.Name); err == nil {
 				published[fqdn] = true
@@ -241,7 +241,7 @@ func planDHCPZones(zones *[]zone.Zone, wanted dhcpNamePlan, now time.Time) unifi
 	for _, name := range reverseNames {
 		entry := wanted.zones[name]
 		records := publishedPTRs(entry.records, published)
-		if target := writableUniFiZone(zones, entry, len(records) > 0, now, &plan); target != nil {
+		if target := writableZone(zones, entry, len(records) > 0, now, &plan); target != nil {
 			publishSourcedRecords(target, records, zone.SourceDHCP, now, &plan)
 		}
 	}
@@ -254,25 +254,25 @@ func planDHCPZones(zones *[]zone.Zone, wanted dhcpNamePlan, now time.Time) unifi
 	return plan
 }
 
-// yieldToUniFi drops each lease's record whose name a UniFi record already
-// answers. A reservation's record stays: it outranks UniFi, and the UniFi
-// sync leaves that name to it.
-func (wanted dhcpNamePlan) yieldToUniFi(target zone.Zone, records []zone.Record, plan *unifi.Plan) []zone.Record {
-	unifiNames := make(map[string]bool)
+// yieldToRouters drops each lease's record whose name a router's record
+// already answers. A reservation's record stays: it outranks a router, and
+// the router's sync leaves that name to it.
+func (wanted dhcpNamePlan) yieldToRouters(target zone.Zone, records []zone.Record, plan *routers.Plan) []zone.Record {
+	held := make(map[string]string)
 	for _, record := range target.Records {
-		if record.Source != zone.SourceUniFi {
+		if !zone.IsRouterSource(record.Source) {
 			continue
 		}
 		if fqdn, err := zone.RecordFQDN(target.Name, record.Name); err == nil {
-			unifiNames[fqdn] = true
+			held[fqdn] = record.Source
 		}
 	}
 	return slices.DeleteFunc(records, func(record zone.Record) bool {
 		fqdn, err := zone.RecordFQDN(target.Name, record.Name)
-		if err != nil || wanted.reserved[fqdn] || !unifiNames[fqdn] {
+		if err != nil || wanted.reserved[fqdn] || held[fqdn] == "" {
 			return false
 		}
-		plan.Skipped = append(plan.Skipped, fqdn+" already has a UniFi record")
+		plan.Skipped = append(plan.Skipped, fqdn+" already has a "+zone.SourceLabel(held[fqdn])+" record")
 		return true
 	})
 }
