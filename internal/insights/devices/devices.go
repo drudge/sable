@@ -33,7 +33,7 @@ const (
 
 // Identity sources recorded by the store.
 const (
-	identityUniFi    = "unifi"
+	identityUniFi = "unifi"
 	// identityOPNsense is a host an OPNsense firewall reported, from its
 	// DHCP leases and static mappings.
 	identityOPNsense = "opnsense"
