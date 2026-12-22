@@ -1,8 +1,8 @@
-package unifi
+package routers
 
 import "time"
 
-// Reading is what Sable keeps from its latest read of the controller for
+// Reading is what Sable keeps from its latest read of the router for
 // Insights: the networks with the DNS servers their DHCP hands out, the
 // clients connected at that moment, and how each client's traffic counter
 // grew over the days before.

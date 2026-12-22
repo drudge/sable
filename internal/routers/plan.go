@@ -1,4 +1,4 @@
-package unifi
+package routers
 
 import "github.com/drudge/sable/internal/jobstatus"
 
@@ -9,9 +9,9 @@ type Status struct {
 	jobstatus.Attempts
 	Enabled bool
 	Hosts   int
-	// HostsByNetwork counts the hosts the controller reported on each mapped
+	// HostsByNetwork counts the hosts the router reported on each mapped
 	// network, keyed by network ID, so the console can show a per-network total
-	// without reading the controller on every page load.
+	// without reading the router on every page load.
 	HostsByNetwork map[string]int
 	ZonesCreated   int
 	Added          int
@@ -21,7 +21,7 @@ type Status struct {
 	// network that produced no record, so the console can show it after setup
 	// as well as in the wizard's preview.
 	Skipped []string
-	// MissingNetworks lists the mapped network IDs the controller did not
+	// MissingNetworks lists the mapped network IDs the router did not
 	// report on the last successful run, so the mapping table can say so
 	// instead of calling them Active.
 	MissingNetworks []string
@@ -43,7 +43,7 @@ type Plan struct {
 	// operator can tell "nothing to do" apart from "something went wrong".
 	Skipped []string
 	Hosts   int
-	// HostsByNetwork counts the hosts on each network the controller reported,
+	// HostsByNetwork counts the hosts on each network the router reported,
 	// keyed by network ID.
 	HostsByNetwork map[string]int
 	// MissingNetworks lists the IDs of active mappings whose network the

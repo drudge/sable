@@ -9,7 +9,7 @@ import (
 
 	"github.com/drudge/sable/internal/neighbors"
 	"github.com/drudge/sable/internal/querylog"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 func TestSampleNeighborsRecordsEveryEntry(t *testing.T) {
@@ -33,7 +33,7 @@ func TestSampleNeighborsRecordsEveryEntry(t *testing.T) {
 func TestUniFiIdentitiesCoverEveryAddressOfAHost(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
-	identities := unifiIdentities(unifi.Inventory{Hosts: []unifi.Host{
+	identities := unifiIdentities(routers.Inventory{Hosts: []routers.Host{
 		{MAC: "3c:22:fb:01:02:03", Hostname: "george-laptop", Address: netip.MustParseAddr("10.0.0.5"), IPv6: []netip.Addr{netip.MustParseAddr("fd00::5")}},
 		{MAC: "", Hostname: "no-mac", Address: netip.MustParseAddr("10.0.0.6")},
 	}}, now)
@@ -45,7 +45,7 @@ func TestUniFiIdentitiesCoverEveryAddressOfAHost(t *testing.T) {
 func TestUniFiIdentitiesNameTheControllersGear(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
-	identities := unifiIdentities(unifi.Inventory{Gear: []unifi.Host{
+	identities := unifiIdentities(routers.Inventory{Gear: []routers.Host{
 		{MAC: "0c:ea:14:f3:42:fc", Hostname: "Office U7 Pro", Address: netip.MustParseAddr("10.0.7.79"), Kind: "access point"},
 		{MAC: "90:41:b2:9c:f8:a4", Hostname: "UPS Tower", Address: netip.MustParseAddr("10.0.7.40"), Kind: "ups"},
 	}}, now)

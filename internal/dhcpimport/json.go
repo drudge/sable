@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 // export holds every JSON shape Parse knows; whichever list is present
@@ -88,7 +88,7 @@ func technitiumResult(leases []technitiumLease) Result {
 }
 
 // unifiResult keeps the clients with a fixed address, named the way Sable's
-// UniFi sync names them (unifi.SanitizeLabel on the alias the operator gave
+// UniFi sync names them (routers.SanitizeLabel on the alias the operator gave
 // the client in the controller, then the host name it sent), so a device
 // keeps its name in DNS when its reservation moves to Sable.
 func unifiResult(users []unifiUser) Result {
@@ -97,7 +97,7 @@ func unifiResult(users []unifiUser) Result {
 		if !user.UseFixedIP {
 			continue
 		}
-		name := unifi.SanitizeLabel(user.Name)
+		name := routers.SanitizeLabel(user.Name)
 		if name == "" {
 			name = user.Hostname
 		}

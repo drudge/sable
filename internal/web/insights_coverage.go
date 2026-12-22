@@ -8,7 +8,7 @@ import (
 	"github.com/drudge/sable/internal/cluster"
 	"github.com/drudge/sable/internal/insights/devices"
 	"github.com/drudge/sable/internal/querylog"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/web/pages"
 )
 
@@ -16,7 +16,7 @@ import (
 // don't use Sable: the UniFi sync's latest reading and when each client
 // address last asked this node anything.
 type coverageInsightReader interface {
-	UniFiReading(context.Context, time.Time) (unifi.Reading, error)
+	UniFiReading(context.Context, time.Time) (routers.Reading, error)
 	ClientLastLookups(context.Context, time.Time) (map[string]time.Time, error)
 	ClientIdentities(context.Context, time.Time) ([]querylog.ClientIdentity, error)
 }
