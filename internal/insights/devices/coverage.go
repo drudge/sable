@@ -15,7 +15,7 @@ import (
 	"github.com/drudge/sable/internal/insights"
 	"github.com/drudge/sable/internal/insights/vendors"
 	"github.com/drudge/sable/internal/querylog"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 // Finding kinds about devices and networks that go around Sable for DNS.
@@ -51,7 +51,7 @@ const (
 type CoverageInput struct {
 	// Reading is the UniFi sync's latest read of the controller, and
 	// Interval how often the sync reads it.
-	Reading  unifi.Reading
+	Reading  routers.Reading
 	Interval time.Duration
 	Now      time.Time
 	// Lookups holds, for each client address that asked any Sable node
@@ -97,7 +97,7 @@ type SilentDevice struct {
 
 // NetworkDNS is what one network's DHCP tells devices to use for DNS.
 type NetworkDNS struct {
-	Network unifi.Network
+	Network routers.Network
 	// Servers are the DNS servers handed out, described for a sentence, and
 	// Bypass the ones among them that are not Sable: other servers, and the
 	// gateway when it does not send its lookups to Sable.
@@ -231,7 +231,7 @@ func FindSilent(input CoverageInput) Coverage {
 
 // silentStation reports a station that was connected and moving traffic for
 // the whole window without any of its addresses asking Sable anything.
-func silentStation(station unifi.Station, reading unifi.Reading, lookups, built map[string]time.Time, servers map[string]bool,
+func silentStation(station routers.Station, reading routers.Reading, lookups, built map[string]time.Time, servers map[string]bool,
 	identities []querylog.ClientIdentity, windowStart time.Time) (SilentDevice, bool) {
 	addresses := make([]string, 0, len(station.IPv6)+1)
 	for _, address := range station.Addresses() {
@@ -249,7 +249,7 @@ func silentStation(station unifi.Station, reading unifi.Reading, lookups, built 
 	// The counter runs from when the station connected, so the window is
 	// measured from its last reading near the window's start, or from zero
 	// when it connected about then.
-	var samples []unifi.TrafficSample
+	var samples []routers.TrafficSample
 	for _, sample := range reading.Traffic[station.MAC] {
 		if sameConnection(sample.ConnectedAt, connected) {
 			samples = append(samples, sample)
@@ -261,13 +261,13 @@ func silentStation(station unifi.Station, reading unifi.Reading, lookups, built 
 	}
 	// Each hourly reading after the base, and the latest read, closes an hour
 	// the counter either grew in or did not.
-	readings := make([]unifi.TrafficSample, 0, len(samples)+1)
+	readings := make([]routers.TrafficSample, 0, len(samples)+1)
 	for _, sample := range samples {
 		if sample.ReadAt.After(base.ReadAt) && sample.ReadAt.Before(reading.ReadAt) {
 			readings = append(readings, sample)
 		}
 	}
-	readings = append(readings, unifi.TrafficSample{ReadAt: reading.ReadAt, Bytes: station.Bytes})
+	readings = append(readings, routers.TrafficSample{ReadAt: reading.ReadAt, Bytes: station.Bytes})
 	busy, previous := 0, base.Bytes
 	for _, sample := range readings {
 		if sample.Bytes > previous {
@@ -294,8 +294,8 @@ func silentStation(station unifi.Station, reading unifi.Reading, lookups, built 
 // measured from: the last one at or before the window's start, or else the
 // first one soon after it, or else zero when the station connected about when
 // the window started, since the counter starts there.
-func counterBase(samples []unifi.TrafficSample, connected, windowStart time.Time) (unifi.TrafficSample, bool) {
-	var base unifi.TrafficSample
+func counterBase(samples []routers.TrafficSample, connected, windowStart time.Time) (routers.TrafficSample, bool) {
+	var base routers.TrafficSample
 	found := false
 	for _, sample := range samples {
 		if !sample.ReadAt.After(windowStart) {
@@ -311,14 +311,14 @@ func counterBase(samples []unifi.TrafficSample, connected, windowStart time.Time
 		}
 	}
 	if !connected.Before(windowStart.Add(-counterSlack)) {
-		return unifi.TrafficSample{ReadAt: connected, ConnectedAt: connected}, true
+		return routers.TrafficSample{ReadAt: connected, ConnectedAt: connected}, true
 	}
-	return unifi.TrafficSample{}, false
+	return routers.TrafficSample{}, false
 }
 
 // stationDevice describes a connected station as a device, named the way the
 // Devices tab names it.
-func stationDevice(station unifi.Station, given GivenNames) Device {
+func stationDevice(station routers.Station, given GivenNames) Device {
 	device := Device{Key: "mac:" + station.MAC, MAC: station.MAC}
 	for _, address := range station.Addresses() {
 		device.Addresses = append(device.Addresses, Address{Address: address.String()})
@@ -527,7 +527,7 @@ func viaGatewayFinding(input CoverageInput, coverage Coverage, network NetworkDN
 }
 
 // dnsAddresses lists the addresses a network hands out for DNS.
-func dnsAddresses(network unifi.Network) []string {
+func dnsAddresses(network routers.Network) []string {
 	servers, _ := network.HandedOutDNS()
 	addresses := make([]string, 0, len(servers))
 	for _, server := range servers {
@@ -536,13 +536,13 @@ func dnsAddresses(network unifi.Network) []string {
 	return addresses
 }
 
-func networkNamed(networks []unifi.Network, id string) (unifi.Network, bool) {
+func networkNamed(networks []routers.Network, id string) (routers.Network, bool) {
 	for _, network := range networks {
 		if network.ID == id {
 			return network, true
 		}
 	}
-	return unifi.Network{}, false
+	return routers.Network{}, false
 }
 
 // sameConnection reports whether two readings of when a station connected

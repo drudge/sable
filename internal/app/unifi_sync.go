@@ -16,6 +16,7 @@ import (
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dnsname"
 	"github.com/drudge/sable/internal/querylog"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/unifi"
 	"github.com/drudge/sable/internal/zone"
 )
@@ -37,7 +38,7 @@ type unifiConfiguration interface {
 // unifiInventoryReader is the controller-facing dependency, which tests replace
 // with a fixture.
 type unifiInventoryReader interface {
-	Inventory(context.Context) (unifi.Inventory, error)
+	Inventory(context.Context) (routers.Inventory, error)
 }
 
 // unifiCredentialReader hands out the controller credentials sealed in the
@@ -65,7 +66,7 @@ type unifiSyncer struct {
 	// reading keeps the controller's networks and connected clients with
 	// their traffic, so Insights can find devices that never use Sable. Nil
 	// skips it.
-	reading func(context.Context, unifi.Inventory, time.Time) error
+	reading func(context.Context, routers.Inventory, time.Time) error
 	// notifier tells a changed zone's secondaries to fetch it, so they need
 	// not wait for their SOA refresh timer. Nil skips it.
 	notifier zoneNotifier
@@ -79,7 +80,7 @@ type unifiSyncer struct {
 	dhcpRole func() string
 
 	mu     sync.Mutex
-	status unifi.Status
+	status routers.Status
 
 	// controller is the client the sync keeps between runs, built from
 	// controllerOptions (controllerInventory).
@@ -88,8 +89,8 @@ type unifiSyncer struct {
 	controllerOptions unifi.Options
 
 	// recent keeps a host's records through a short absence from the
-	// controller's client list (unifi.HostGrace).
-	recent unifi.RecentHosts
+	// controller's client list (routers.HostGrace).
+	recent routers.RecentHosts
 }
 
 func newUniFiSyncer(
@@ -114,7 +115,7 @@ func newUniFiSyncer(
 }
 
 // Status returns the current synchronizer state for the console.
-func (syncer *unifiSyncer) Status() unifi.Status {
+func (syncer *unifiSyncer) Status() routers.Status {
 	syncer.mu.Lock()
 	defer syncer.mu.Unlock()
 	status := syncer.status
@@ -195,26 +196,26 @@ func (syncer *unifiSyncer) runOnce(ctx context.Context) {
 
 // Preview computes what a synchronization would do without changing anything.
 // The setup wizard renders the result on its review step.
-func (syncer *unifiSyncer) Preview(ctx context.Context, settings config.UniFi) (unifi.Plan, error) {
+func (syncer *unifiSyncer) Preview(ctx context.Context, settings config.UniFi) (routers.Plan, error) {
 	plan, _, err := syncer.synchronize(ctx, settings, true)
 	return plan, err
 }
 
 // Inventory reads the controller without touching any zone. The wizard uses it
 // to test the connection and to list the networks available for mapping.
-func (syncer *unifiSyncer) Inventory(ctx context.Context, settings config.UniFi) (unifi.Inventory, error) {
+func (syncer *unifiSyncer) Inventory(ctx context.Context, settings config.UniFi) (routers.Inventory, error) {
 	credentials, found := unifi.Credentials{}, false
 	if syncer.credentials != nil {
 		credentials, found = syncer.credentials.Get(ctx)
 	}
 	if !found || !credentials.Configured() {
-		return unifi.Inventory{}, errors.New("UniFi controller credentials are not configured")
+		return routers.Inventory{}, errors.New("UniFi controller credentials are not configured")
 	}
 	// The wizard may be trying settings that are not saved yet, so it gets a
 	// client of its own rather than replacing the one the sync keeps.
 	reader, err := syncer.newReader(controllerOptions(settings, credentials))
 	if err != nil {
-		return unifi.Inventory{}, err
+		return routers.Inventory{}, err
 	}
 	defer closeController(reader)
 	return reader.Inventory(ctx)
@@ -249,13 +250,13 @@ func closeController(reader unifiInventoryReader) {
 // yet, and replacing the kept client for them would close it under a sync
 // that is still using it and leave the next sync to rebuild it again, so a
 // preview with different settings reads through a client of its own.
-func (syncer *unifiSyncer) controllerInventory(ctx context.Context, options unifi.Options, keep bool) (unifi.Inventory, error) {
+func (syncer *unifiSyncer) controllerInventory(ctx context.Context, options unifi.Options, keep bool) (routers.Inventory, error) {
 	syncer.controllerMu.Lock()
 	if !keep && (syncer.controller == nil || syncer.controllerOptions != options) {
 		syncer.controllerMu.Unlock()
 		reader, err := syncer.newReader(options)
 		if err != nil {
-			return unifi.Inventory{}, err
+			return routers.Inventory{}, err
 		}
 		defer closeController(reader)
 		return reader.Inventory(ctx)
@@ -268,7 +269,7 @@ func (syncer *unifiSyncer) controllerInventory(ctx context.Context, options unif
 		reader, err := syncer.newReader(options)
 		if err != nil {
 			syncer.controllerMu.Unlock()
-			return unifi.Inventory{}, err
+			return routers.Inventory{}, err
 		}
 		syncer.controller, syncer.controllerOptions = reader, options
 	}
@@ -304,7 +305,7 @@ func (syncer *unifiSyncer) ForgetCredentials(ctx context.Context) error {
 		return errors.New("secret vault is unavailable")
 	}
 	syncer.mu.Lock()
-	syncer.status = unifi.Status{}
+	syncer.status = routers.Status{}
 	syncer.mu.Unlock()
 	return syncer.credentials.Clear(ctx)
 }
@@ -324,7 +325,7 @@ func (syncer *unifiSyncer) beginAttempt(started time.Time) {
 	syncer.status.Begin(started)
 }
 
-func (syncer *unifiSyncer) finishAttempt(started time.Time, interval time.Duration, plan unifi.Plan, hosts int, err error) {
+func (syncer *unifiSyncer) finishAttempt(started time.Time, interval time.Duration, plan routers.Plan, hosts int, err error) {
 	syncer.mu.Lock()
 	defer syncer.mu.Unlock()
 	finished := syncer.now()
@@ -349,17 +350,17 @@ func (syncer *unifiSyncer) finishAttempt(started time.Time, interval time.Durati
 
 // synchronize reads the controller and reconciles the mapped zones. In preview
 // mode it computes the same plan against the current snapshot without writing.
-func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniFi, preview bool) (unifi.Plan, int, error) {
+func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniFi, preview bool) (routers.Plan, int, error) {
 	credentials, found := unifi.Credentials{}, false
 	if syncer.credentials != nil {
 		credentials, found = syncer.credentials.Get(ctx)
 	}
 	if !found || !credentials.Configured() {
-		return unifi.Plan{}, 0, errors.New("UniFi controller credentials are not configured")
+		return routers.Plan{}, 0, errors.New("UniFi controller credentials are not configured")
 	}
 	inventory, err := syncer.controllerInventory(ctx, controllerOptions(settings, credentials), !preview)
 	if err != nil {
-		return unifi.Plan{}, 0, err
+		return routers.Plan{}, 0, err
 	}
 	inventory.Stations = withoutGear(inventory)
 	insightsOn := syncer.configuration.Current().Config.Insights.Enabled
@@ -377,17 +378,17 @@ func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniF
 	// A preview shows what the controller lists right now and leaves the
 	// remembered hosts alone.
 	if !preview {
-		inventory.Hosts = syncer.recent.Hold(inventory.Hosts, inventory.Stations, syncer.now(), unifi.HostGrace)
+		inventory.Hosts = syncer.recent.Hold(inventory.Hosts, inventory.Stations, syncer.now(), routers.HostGrace)
 	}
 	desired, skipped, err := desiredUniFiRecords(settings, inventory)
 	if err != nil {
-		return unifi.Plan{}, 0, err
+		return routers.Plan{}, 0, err
 	}
 	skipped = append(skipped, leaveDHCPReservations(desired, dhcpReservedNames(dhcpServedSettings(syncer.configuration.Current().Config.DHCP, syncer.dhcpRole)))...)
 	// With no network mapped the sync only finds devices, and must not touch
 	// a zone: retiring records is for a mapping that stopped producing them.
 	if !settings.Publishes() {
-		return unifi.Plan{Skipped: skipped, HostsByNetwork: mappedHostCounts(settings, inventory), MissingNetworks: missingUniFiNetworks(settings, inventory)}, 0, nil
+		return routers.Plan{Skipped: skipped, HostsByNetwork: mappedHostCounts(settings, inventory), MissingNetworks: missingUniFiNetworks(settings, inventory)}, 0, nil
 	}
 	if preview {
 		zones := syncer.zones.Current().Zones
@@ -400,7 +401,7 @@ func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniF
 	}
 	plan, err := syncer.applyUniFiPlan(ctx, desired)
 	if err != nil {
-		return unifi.Plan{}, 0, err
+		return routers.Plan{}, 0, err
 	}
 	plan.Skipped = append(skipped, plan.Skipped...)
 	plan.HostsByNetwork = mappedHostCounts(settings, inventory)
@@ -412,7 +413,7 @@ func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniF
 // mappedHostCounts counts the hosts on each network, and also files each
 // mapping's count under the ID the mapping was saved with, which can be an
 // alias of the network's ID, such as the UUID _id Network 11 reports.
-func mappedHostCounts(settings config.UniFi, inventory unifi.Inventory) map[string]int {
+func mappedHostCounts(settings config.UniFi, inventory routers.Inventory) map[string]int {
 	counts := inventory.HostCounts()
 	for _, mapping := range settings.Networks {
 		if network, known := inventory.NetworkByID(mapping.ID); known && network.ID != mapping.ID {
@@ -424,7 +425,7 @@ func mappedHostCounts(settings config.UniFi, inventory unifi.Inventory) map[stri
 
 // missingUniFiNetworks lists the active mappings whose network the controller
 // did not report, in mapping order.
-func missingUniFiNetworks(settings config.UniFi, inventory unifi.Inventory) []string {
+func missingUniFiNetworks(settings config.UniFi, inventory routers.Inventory) []string {
 	var missing []string
 	for _, mapping := range settings.ActiveNetworks() {
 		if _, known := inventory.NetworkByID(mapping.ID); !known {
@@ -437,8 +438,8 @@ func missingUniFiNetworks(settings config.UniFi, inventory unifi.Inventory) []st
 // applyUniFiPlan writes the desired records, then notifies the secondaries of
 // every zone whose serial advanced (RFC 1996 §4.7). NOTIFY runs off the sync
 // goroutine, so a slow or unreachable secondary cannot hold up the next sync.
-func (syncer *unifiSyncer) applyUniFiPlan(ctx context.Context, desired map[string]*desiredZone) (unifi.Plan, error) {
-	var plan unifi.Plan
+func (syncer *unifiSyncer) applyUniFiPlan(ctx context.Context, desired map[string]*desiredZone) (routers.Plan, error) {
+	var plan routers.Plan
 	var changed []string
 	err := syncer.zones.UpdateZones(ctx, func(zones *[]zone.Zone) error {
 		before := zoneSerials(*zones)
@@ -479,14 +480,14 @@ type desiredZone struct {
 // desiredUniFiRecords turns the controller inventory into the record set each
 // mapped zone should contain. Skipped entries are reported so the console can
 // explain a device that produced no record.
-func desiredUniFiRecords(settings config.UniFi, inventory unifi.Inventory) (map[string]*desiredZone, []string, error) {
+func desiredUniFiRecords(settings config.UniFi, inventory routers.Inventory) (map[string]*desiredZone, []string, error) {
 	plan := unifiRecordPlan{settings: settings, zones: make(map[string]*desiredZone)}
-	hostsByNetwork := make(map[string][]unifi.Host, len(inventory.Networks))
+	hostsByNetwork := make(map[string][]routers.Host, len(inventory.Networks))
 	for _, host := range inventory.Hosts {
 		hostsByNetwork[host.NetworkID] = append(hostsByNetwork[host.NetworkID], host)
 	}
 	for _, mapping := range settings.ActiveNetworks() {
-		template, err := unifi.ParseTemplate(mapping.HostnameTemplate)
+		template, err := routers.ParseTemplate(mapping.HostnameTemplate)
 		if err != nil {
 			return nil, nil, fmt.Errorf("network %s: %w", mapping.DisplayName(), err)
 		}
@@ -527,7 +528,7 @@ func (plan *unifiRecordPlan) skip(format string, arguments ...any) {
 
 // addNetwork adds the forward record for each synced host on one mapped
 // network, and its reverse records when the mapping asks for them.
-func (plan *unifiRecordPlan) addNetwork(mapping config.UniFiNetwork, network unifi.Network, template unifi.Template, hosts []unifi.Host) {
+func (plan *unifiRecordPlan) addNetwork(mapping config.UniFiNetwork, network routers.Network, template routers.Template, hosts []routers.Host) {
 	forward := plan.ensure(mapping.Zone, mapping.TTL)
 	reverseZones := make(map[netip.Prefix]string)
 	if mapping.Reverse {
@@ -558,7 +559,7 @@ func (plan *unifiRecordPlan) addNetwork(mapping config.UniFiNetwork, network uni
 			recordType = "AAAA"
 		}
 		forward.records = append(forward.records, zone.Record{
-			Name: unifi.RelativeOwner(fqdn, mapping.Zone), Type: recordType,
+			Name: routers.RelativeOwner(fqdn, mapping.Zone), Type: recordType,
 			Value: host.Address.String(), TTL: mapping.TTL, Source: zone.SourceUniFi,
 		})
 		if mapping.Reverse {
@@ -569,7 +570,7 @@ func (plan *unifiRecordPlan) addNetwork(mapping config.UniFiNetwork, network uni
 
 // addReverse adds a PTR record for each of host's addresses that falls in a
 // reverse zone the network publishes.
-func (plan *unifiRecordPlan) addReverse(mapping config.UniFiNetwork, reverseZones map[netip.Prefix]string, host unifi.Host, fqdn string) {
+func (plan *unifiRecordPlan) addReverse(mapping config.UniFiNetwork, reverseZones map[netip.Prefix]string, host routers.Host, fqdn string) {
 	for _, address := range hostAddresses(host) {
 		reverseZoneName, ok := reverseZoneFor(reverseZones, address)
 		if !ok {
@@ -600,7 +601,7 @@ func (plan *unifiRecordPlan) addReverse(mapping config.UniFiNetwork, reverseZone
 			continue
 		}
 		plan.zones[reverseZoneName].records = append(plan.zones[reverseZoneName].records, zone.Record{
-			Name: unifi.RelativeOwner(reverseName, reverseZoneName), Type: "PTR",
+			Name: routers.RelativeOwner(reverseName, reverseZoneName), Type: "PTR",
 			Value: fqdn + ".", TTL: mapping.TTL, Source: zone.SourceUniFi,
 		})
 	}
@@ -608,7 +609,7 @@ func (plan *unifiRecordPlan) addReverse(mapping config.UniFiNetwork, reverseZone
 
 // hostAddresses lists every address a host publishes reverse records for: the
 // primary lease or reservation plus each observed IPv6 address.
-func hostAddresses(host unifi.Host) []netip.Addr {
+func hostAddresses(host routers.Host) []netip.Addr {
 	addresses := make([]netip.Addr, 0, 1+len(host.IPv6))
 	addresses = append(addresses, host.Address)
 	for _, address := range host.IPv6 {
@@ -688,8 +689,8 @@ func dedupeUniFiRecords(records []zone.Record) []zone.Record {
 // that really got its address. A PTR whose name does not resolve fails the
 // forward-confirmed check RFC 1912 §2.1 asks for, so a host skipped in its
 // forward zone is skipped in its reverse zone too.
-func planUniFiZones(zones *[]zone.Zone, desired map[string]*desiredZone, now time.Time) unifi.Plan {
-	var plan unifi.Plan
+func planUniFiZones(zones *[]zone.Zone, desired map[string]*desiredZone, now time.Time) routers.Plan {
+	var plan routers.Plan
 	forwardNames, reverseNames := splitUniFiZoneNames(desired)
 	published := make(map[string]bool)
 	for _, name := range forwardNames {
@@ -739,7 +740,7 @@ func splitUniFiZoneNames(desired map[string]*desiredZone) (forward, reverse []st
 // writableUniFiZone finds the zone a desired record set goes into, creating it
 // as a primary zone when it does not exist and create allows it. It returns
 // nil, with the reason in plan.Skipped, when the zone cannot take records.
-func writableUniFiZone(zones *[]zone.Zone, entry *desiredZone, create bool, now time.Time, plan *unifi.Plan) *zone.Zone {
+func writableUniFiZone(zones *[]zone.Zone, entry *desiredZone, create bool, now time.Time, plan *routers.Plan) *zone.Zone {
 	index := slices.IndexFunc(*zones, func(candidate zone.Zone) bool { return candidate.Name == entry.name })
 	if index < 0 {
 		if !create {
@@ -768,7 +769,7 @@ func writableUniFiZone(zones *[]zone.Zone, entry *desiredZone, create bool, now 
 
 // unclaimedUniFiRecords drops each desired record whose name the operator
 // already answers with a record of their own, and says why in plan.Skipped.
-func unclaimedUniFiRecords(target zone.Zone, records []zone.Record, now time.Time, plan *unifi.Plan) []zone.Record {
+func unclaimedUniFiRecords(target zone.Zone, records []zone.Record, now time.Time, plan *routers.Plan) []zone.Record {
 	claims := zone.AddressClaims(target, now)
 	if len(claims) == 0 {
 		return records
@@ -799,7 +800,7 @@ func publishedPTRs(records []zone.Record, published map[string]bool) []zone.Reco
 // publishSourcedRecords lists a zone's records in the plan and replaces the
 // records with source by them, advancing the serial only when something
 // changed, so an unchanged sync never publishes a revision.
-func publishSourcedRecords(target *zone.Zone, records []zone.Record, source string, now time.Time, plan *unifi.Plan) {
+func publishSourcedRecords(target *zone.Zone, records []zone.Record, source string, now time.Time, plan *routers.Plan) {
 	for _, record := range records {
 		plan.Publishing = append(plan.Publishing, planRecord(target.Name, record))
 	}
@@ -814,7 +815,7 @@ func publishSourcedRecords(target *zone.Zone, records []zone.Record, source stri
 // that disappears would otherwise strand its synchronized PTR records forever.
 // The zone itself stays behind because the operator may have added records of
 // their own.
-func retireUniFiReverseZones(zones *[]zone.Zone, desired map[string]*desiredZone, now time.Time, plan *unifi.Plan) {
+func retireUniFiReverseZones(zones *[]zone.Zone, desired map[string]*desiredZone, now time.Time, plan *routers.Plan) {
 	for index := range *zones {
 		target := &(*zones)[index]
 		if !zone.AcceptsDynamicUpdates(target.Type) || !isReverseZoneName(target.Name) {
@@ -836,7 +837,7 @@ func isReverseZoneName(name string) bool {
 
 // applySourcedRecords replaces the records one synchronizer owns, those with
 // its source, in one zone and reports whether anything changed.
-func applySourcedRecords(target *zone.Zone, desired []zone.Record, source string, plan *unifi.Plan) bool {
+func applySourcedRecords(target *zone.Zone, desired []zone.Record, source string, plan *routers.Plan) bool {
 	existing := make(map[string]zone.Record)
 	retained := make([]zone.Record, 0, len(target.Records))
 	for _, record := range target.Records {
@@ -860,7 +861,7 @@ func applySourcedRecords(target *zone.Zone, desired []zone.Record, source string
 		}
 		delete(existing, key)
 	}
-	removed := make([]unifi.PlanRecord, 0, len(existing))
+	removed := make([]routers.PlanRecord, 0, len(existing))
 	for _, record := range existing {
 		removed = append(removed, planRecord(target.Name, record))
 		changed = true
@@ -874,11 +875,11 @@ func applySourcedRecords(target *zone.Zone, desired []zone.Record, source string
 	return true
 }
 
-func planRecord(zoneName string, record zone.Record) unifi.PlanRecord {
-	return unifi.PlanRecord{Zone: zoneName, Name: record.Name, Type: record.Type, Value: record.Value}
+func planRecord(zoneName string, record zone.Record) routers.PlanRecord {
+	return routers.PlanRecord{Zone: zoneName, Name: record.Name, Type: record.Type, Value: record.Value}
 }
 
-func compareUniFiPlanRecords(left, right unifi.PlanRecord) int {
+func compareUniFiPlanRecords(left, right routers.PlanRecord) int {
 	if compared := strings.Compare(left.Zone, right.Zone); compared != 0 {
 		return compared
 	}
@@ -899,21 +900,21 @@ const unifiIdentitySource = "unifi"
 
 // withoutGear leaves the controller's own devices out of its connected
 // clients. They are network hardware, not devices that should ask Sable.
-func withoutGear(inventory unifi.Inventory) []unifi.Station {
+func withoutGear(inventory routers.Inventory) []routers.Station {
 	gear := make(map[string]bool, len(inventory.Gear))
 	for _, host := range inventory.Gear {
 		gear[host.MAC] = true
 	}
-	return slices.DeleteFunc(slices.Clone(inventory.Stations), func(station unifi.Station) bool { return gear[station.MAC] })
+	return slices.DeleteFunc(slices.Clone(inventory.Stations), func(station routers.Station) bool { return gear[station.MAC] })
 }
 
 // unifiIdentities ties every address the controller reported to its host's
 // hardware address and name, for its clients and its own gear alike. A
 // connected client without a publishable name still ties its addresses to
 // its hardware.
-func unifiIdentities(inventory unifi.Inventory, now time.Time) []querylog.ClientIdentity {
+func unifiIdentities(inventory routers.Inventory, now time.Time) []querylog.ClientIdentity {
 	identities := make([]querylog.ClientIdentity, 0, len(inventory.Hosts)+len(inventory.Gear)+len(inventory.Stations))
-	add := func(hosts []unifi.Host, source string) {
+	add := func(hosts []routers.Host, source string) {
 		for _, host := range hosts {
 			source := source
 			if kind := host.DeviceType(); kind != "" {

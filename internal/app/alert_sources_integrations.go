@@ -11,7 +11,7 @@ import (
 	"github.com/drudge/sable/internal/alerts"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dynamicdns"
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/update"
 )
 
@@ -44,7 +44,7 @@ type integrationAlertConfiguration interface {
 }
 
 type unifiStatusReader interface {
-	Status() unifi.Status
+	Status() routers.Status
 }
 
 type dynamicDNSStatusReader interface {

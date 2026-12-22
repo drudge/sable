@@ -1,4 +1,4 @@
-package unifi
+package routers
 
 import (
 	"net/netip"

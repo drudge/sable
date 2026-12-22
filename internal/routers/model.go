@@ -1,8 +1,9 @@
-// Package unifi reads networks, DHCP reservations, and connected clients from
-// a UniFi controller so Sable can publish them as authoritative DNS records.
-// It also reads the controller's own devices, which name hardware in Insights
-// but are never published.
-package unifi
+// Package routers holds what Sable reads from a router, whichever router it
+// is: networks, DHCP reservations and leases, connected clients, and the
+// router's own devices. A router package such as unifi fills an Inventory, and
+// the synchronizer turns it into authoritative records the same way for every
+// router.
+package routers
 
 import (
 	"net/netip"
@@ -11,11 +12,11 @@ import (
 	"time"
 )
 
-// Network is a UniFi LAN or VLAN. The identifier is stable across renames, so
+// Network is a router's LAN or VLAN. The identifier is stable across renames, so
 // Sable keys zone mappings on it rather than on the display name.
 type Network struct {
 	ID string
-	// Aliases are the controller's other IDs for the network, such as the
+	// Aliases are the router's other IDs for the network, such as the
 	// UUID _id Network 11 introduced when ID is the legacy ObjectID.
 	Aliases []string
 	Name    string
@@ -23,9 +24,9 @@ type Network struct {
 	Purpose string
 	Subnets []netip.Prefix
 	// Gateway is the gateway's own address on the network, which is where
-	// the controller's DHCP points devices for DNS unless told otherwise.
+	// the router's DHCP points devices for DNS unless told otherwise.
 	Gateway netip.Addr
-	// DHCP reports whether the controller runs the network's DHCP server,
+	// DHCP reports whether the router runs the network's DHCP server,
 	// and DHCPDNS the DNS servers the operator set it to hand out. With none
 	// set, it hands out the gateway.
 	DHCP    bool
@@ -33,7 +34,7 @@ type Network struct {
 }
 
 // HandedOutDNS lists the DNS servers devices on the network are told to use.
-// Known is false when the controller does not run the network's DHCP, so what
+// Known is false when the router does not run the network's DHCP, so what
 // devices are told is decided elsewhere.
 func (network Network) HandedOutDNS() (servers []netip.Addr, known bool) {
 	if !network.DHCP {
@@ -72,7 +73,7 @@ func (network Network) Contains(address netip.Addr) bool {
 
 // Addressable reports whether the network covers a range Sable can name. A
 // network without a subnet has no addresses to publish, and a single-host
-// prefix is how the controller describes a VPN client tunnel rather than a LAN,
+// prefix is how the router describes a VPN client tunnel rather than a LAN,
 // so neither belongs in the inventory the console offers to synchronize.
 func (network Network) Addressable() bool {
 	for _, subnet := range network.Subnets {
@@ -83,9 +84,9 @@ func (network Network) Addressable() bool {
 	return false
 }
 
-// Host is one address the controller knows about. Reserved marks a
+// Host is one address the router knows about. Reserved marks a
 // configured fixed-IP reservation rather than an observed lease. IPv6 lists
-// the global and unique-local addresses the controller has observed on the
+// the global and unique-local addresses the router has observed on the
 // host; SLAAC privacy rotation changes that set between reads, so consumers
 // republish it wholesale rather than tracking any one address.
 type Host struct {
@@ -96,11 +97,11 @@ type Host struct {
 	NetworkID string
 	Reserved  bool
 	// Kind is what a piece of Ubiquiti hardware is: "gateway", "switch",
-	// "access point", or "ups" for the controller's own devices, and "storage"
-	// for a UniFi Drive, which the controller lists as a client. Other hosts
+	// "access point", or "ups" for the router's own devices, and "storage"
+	// for a UniFi Drive, which the router lists as a client. Other hosts
 	// have none.
 	Kind string
-	// Fingerprint is the device type the controller's fingerprinting
+	// Fingerprint is the device type the router's fingerprinting
 	// suggests for a client, with FingerprintConfidence from 0 to 100.
 	// FingerprintSet marks a type the operator chose by hand in UniFi.
 	Fingerprint           string
@@ -108,7 +109,7 @@ type Host struct {
 	FingerprintSet        bool
 }
 
-// DeviceType is the Insights device type the controller vouches for:
+// DeviceType is the Insights device type the router vouches for:
 // "network" for its gateways, switches, and access points, "ups" for its UPS
 // units, which carry power rather than traffic, and "storage" for a UniFi
 // Drive.
@@ -122,21 +123,21 @@ func (host Host) DeviceType() string {
 	return ""
 }
 
-// Station is one client connected to the controller right now, with or without
-// a name, and the traffic the controller has seen from it since it connected.
+// Station is one client connected to the router right now, with or without
+// a name, and the traffic the router has seen from it since it connected.
 // Unlike a Host it is never published; it is how Insights tells a device that
 // is online and busy from one that only holds a lease.
 type Station struct {
 	MAC  string
 	Name string
-	// Address is the IPv4 or IPv6 address the controller lists for the
+	// Address is the IPv4 or IPv6 address the router lists for the
 	// client, and IPv6 every global and unique-local address it has seen on
 	// it, privacy addresses included.
 	Address   netip.Addr
 	IPv6      []netip.Addr
 	NetworkID string
 	Wired     bool
-	// LastSeen is when the controller last heard from the client, and
+	// LastSeen is when the router last heard from the client, and
 	// Uptime how long it has been connected this time.
 	LastSeen time.Time
 	Uptime   time.Duration
@@ -144,7 +145,7 @@ type Station struct {
 	Bytes uint64
 }
 
-// Addresses lists every address the controller ties to the station.
+// Addresses lists every address the router ties to the station.
 func (station Station) Addresses() []netip.Addr {
 	addresses := make([]netip.Addr, 0, 1+len(station.IPv6))
 	if station.Address.IsValid() {
@@ -158,7 +159,7 @@ func (station Station) Addresses() []netip.Addr {
 	return addresses
 }
 
-// Inventory is one complete read of the controller. Gear is the controller's
+// Inventory is one complete read of the router. Gear is the router's
 // own adopted devices: its gateway, switches, and access points. It is kept
 // apart from Hosts because hosts are what the sync publishes as DNS records,
 // and naming the network's own hardware must not quietly add records.
@@ -175,7 +176,7 @@ func (network Network) Identifies(id string) bool {
 	return id != "" && (network.ID == id || slices.Contains(network.Aliases, id))
 }
 
-// NetworkByID returns the network with that ID or alias, if the controller
+// NetworkByID returns the network with that ID or alias, if the router
 // reported it.
 func (inventory Inventory) NetworkByID(id string) (Network, bool) {
 	for _, network := range inventory.Networks {
@@ -186,7 +187,7 @@ func (inventory Inventory) NetworkByID(id string) (Network, bool) {
 	return Network{}, false
 }
 
-// networksByID indexes networks by every ID the controller uses for them.
+// networksByID indexes networks by every ID the router uses for them.
 func networksByID(networks []Network) map[string]Network {
 	byID := make(map[string]Network, len(networks))
 	for _, network := range networks {
@@ -208,7 +209,7 @@ func (inventory Inventory) HostCounts() map[string]int {
 	return counts
 }
 
-// mergeHosts collapses reservations and active clients into one host per MAC.
+// MergeHosts collapses reservations and active clients into one host per MAC.
 // A reservation always wins over an observed lease because it is the address
 // the operator chose, and an entry without a usable hostname loses to one that
 // has a name so a nameless active client cannot mask a named reservation. The
@@ -216,7 +217,7 @@ func (inventory Inventory) HostCounts() map[string]int {
 // carries the right address often does not say which network it is on, and it
 // inherits the loser's observed IPv6 addresses for the same reason: only the
 // active lease reports them.
-func mergeHosts(reserved, active []Host) []Host {
+func MergeHosts(reserved, active []Host) []Host {
 	byMAC := make(map[string]Host, len(reserved)+len(active))
 	for _, host := range slices.Concat(active, reserved) {
 		if host.Hostname == "" || !host.Address.IsValid() {
@@ -263,11 +264,11 @@ func mergeHosts(reserved, active []Host) []Host {
 	return hosts
 }
 
-// withoutDisplacedReservations drops a reservation for a device that is not
+// WithoutDisplacedReservations drops a reservation for a device that is not
 // connected while another connected device holds its address. A reservation
 // left behind for a retired machine would otherwise publish the old name at
 // the new machine's address, and tie that address to the old hardware.
-func withoutDisplacedReservations(hosts []Host, connected []Station) []Host {
+func WithoutDisplacedReservations(hosts []Host, connected []Station) []Host {
 	online := make(map[string]bool, len(connected))
 	holder := make(map[netip.Addr]string, len(connected))
 	for _, station := range connected {
@@ -280,13 +281,13 @@ func withoutDisplacedReservations(hosts []Host, connected []Station) []Host {
 	})
 }
 
-// placeHosts settles which network each host belongs to. What the controller
+// PlaceHosts settles which network each host belongs to. What the router
 // says comes first, but it says nothing at all on most reservations, and it can
 // name a network that does not hold the address being published, so the network
 // whose subnet covers the address stands in for it. A host that matches no
-// subnet keeps whatever the controller said, which may be nothing, so it is
+// subnet keeps whatever the router said, which may be nothing, so it is
 // counted nowhere rather than counted wrongly.
-func placeHosts(networks []Network, hosts []Host) []Host {
+func PlaceHosts(networks []Network, hosts []Host) []Host {
 	byID := networksByID(networks)
 	for index, host := range hosts {
 		if declared, known := byID[host.NetworkID]; known && declared.Contains(host.Address) {
@@ -314,9 +315,9 @@ func networkForAddress(networks []Network, address netip.Addr) (string, bool) {
 	return best, found
 }
 
-// placeStations settles which network each connected client is on, the way
-// placeHosts does for hosts.
-func placeStations(networks []Network, stations []Station) []Station {
+// PlaceStations settles which network each connected client is on, the way
+// PlaceHosts does for hosts.
+func PlaceStations(networks []Network, stations []Station) []Station {
 	byID := networksByID(networks)
 	for index, station := range stations {
 		if declared, known := byID[station.NetworkID]; known && declared.Contains(station.Address) {
