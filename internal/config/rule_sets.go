@@ -38,6 +38,13 @@ type RuleSet struct {
 	// "youtube". Each blocks every domain the app owns, as if it were one of
 	// the rule set's own blocked domains.
 	Apps []string `toml:"apps,omitempty"`
+	// SafeSearch points Google, Bing and DuckDuckGo at their SafeSearch
+	// servers for the rule set's devices, so explicit results are hidden
+	// whatever the browser is set to.
+	SafeSearch bool `toml:"safe_search,omitempty"`
+	// YouTubeRestricted points YouTube at its Restricted Mode servers for the
+	// rule set's devices, in the app and on the web.
+	YouTubeRestricted bool `toml:"youtube_restricted,omitempty"`
 	// Schedules turn blocking on for the rule set's devices at set times,
 	// such as a bedtime.
 	Schedules []Schedule `toml:"schedules,omitempty"`
@@ -50,13 +57,15 @@ func cloneRuleSets(sets []RuleSet) []RuleSet {
 	cloned := make([]RuleSet, len(sets))
 	for index, set := range sets {
 		cloned[index] = RuleSet{
-			Name:           set.Name,
-			Off:            set.Off,
-			Lists:          append([]string(nil), set.Lists...),
-			Domains:        append([]string(nil), set.Domains...),
-			AllowedDomains: append([]string(nil), set.AllowedDomains...),
-			Apps:           append([]string(nil), set.Apps...),
-			Schedules:      cloneSchedules(set.Schedules),
+			Name:              set.Name,
+			Off:               set.Off,
+			Lists:             append([]string(nil), set.Lists...),
+			Domains:           append([]string(nil), set.Domains...),
+			AllowedDomains:    append([]string(nil), set.AllowedDomains...),
+			Apps:              append([]string(nil), set.Apps...),
+			SafeSearch:        set.SafeSearch,
+			YouTubeRestricted: set.YouTubeRestricted,
+			Schedules:         cloneSchedules(set.Schedules),
 		}
 	}
 	return cloned

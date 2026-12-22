@@ -14,6 +14,7 @@ import (
 
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dnsserver"
+	"github.com/drudge/sable/internal/querylog"
 )
 
 func newRuleSetTestServer(t *testing.T) (*Server, *editableTestConfiguration) {
@@ -421,5 +422,42 @@ func TestQueryLogBlocksAndAllowsForTheRuleSet(t *testing.T) {
 	}
 	if missing := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/query-domain", url.Values{"domain": {"ads.example"}, "action": {"block"}, "rule_set": {"Teens"}}); !strings.Contains(missing.Body.String(), "Teens") {
 		t.Fatalf("a deleted rule set = %s", missing.Body.String())
+	}
+}
+
+func TestRuleSetPanelTurnsOnSafeSearchAndRestrictedMode(t *testing.T) {
+	t.Parallel()
+	server, configuration := newRuleSetTestServer(t)
+	kids := func() config.RuleSet { return configuration.Current().Config.Blocking.RuleSets[0] }
+	panel := serveRuleSetRequest(server, http.MethodGet, "/ui/blocking/rule-set?name=Kids", nil).Body.String()
+	if !strings.Contains(panel, `id="rule-set-restrictions-title"`) || strings.Contains(panel, `name="safe_search" value="on" checked`) {
+		t.Fatalf("panel has no Restrictions with both switches off:\n%s", panel)
+	}
+	saved := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/restrictions", url.Values{"name": {"Kids"}, "safe_search": {"on"}})
+	if saved.Code != http.StatusOK || !kids().SafeSearch || kids().YouTubeRestricted ||
+		!strings.Contains(saved.Body.String(), "SafeSearch is on for Kids devices") ||
+		!strings.Contains(saved.Body.String(), `name="safe_search" value="on" checked`) {
+		t.Fatalf("SafeSearch on = %d %+v\n%s", saved.Code, kids(), saved.Body.String())
+	}
+	both := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/restrictions", url.Values{"name": {"Kids"}, "safe_search": {"on"}, "youtube_restricted": {"on"}})
+	if !kids().SafeSearch || !kids().YouTubeRestricted || !strings.Contains(both.Body.String(), "SafeSearch and YouTube Restricted Mode are on") {
+		t.Fatalf("both on = %+v", kids())
+	}
+	// The switches send nothing when they're turned off.
+	off := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/restrictions", url.Values{"name": {"Kids"}})
+	if kids().SafeSearch || kids().YouTubeRestricted || !strings.Contains(off.Body.String(), "Restrictions are off for Kids devices") {
+		t.Fatalf("both off = %+v", kids())
+	}
+}
+
+func TestQueryDecisionNamesTheRestriction(t *testing.T) {
+	t.Parallel()
+	view := queryDecisionView(querylog.Decision{Policy: querylog.PolicyRestricted, PolicyRule: "restrict.youtube.com", RuleSet: "Kids", OwnRule: true})
+	if view.Policy != "Restricted by rule set" || view.PolicyDetail != "Pointed at restrict.youtube.com by the Kids rule set's YouTube Restricted Mode" {
+		t.Fatalf("view = %q %q", view.Policy, view.PolicyDetail)
+	}
+	view = queryDecisionView(querylog.Decision{Policy: querylog.PolicyRestricted, PolicyRule: "forcesafesearch.google.com", RuleSet: "Kids", OwnRule: true})
+	if view.PolicyDetail != "Pointed at forcesafesearch.google.com by the Kids rule set's SafeSearch" {
+		t.Fatalf("detail = %q", view.PolicyDetail)
 	}
 }

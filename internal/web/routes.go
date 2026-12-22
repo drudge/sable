@@ -308,6 +308,7 @@ func routeTable() []route {
 		{pattern: "POST /ui/blocking/rule-sets/add", handler: (*Server).addRuleSet, perm: auth.PermissionBlockingWrite},
 		{pattern: "POST /ui/blocking/rule-sets/rename", handler: (*Server).renameRuleSet, perm: auth.PermissionBlockingWrite},
 		{pattern: "POST /ui/blocking/rule-sets/blocking", handler: (*Server).setRuleSetBlocking, perm: auth.PermissionBlockingWrite},
+		{pattern: "POST /ui/blocking/rule-sets/restrictions", handler: (*Server).setRuleSetRestrictions, perm: auth.PermissionBlockingWrite},
 		{pattern: "POST /ui/blocking/rule-sets/lists", handler: (*Server).setRuleSetLists, perm: auth.PermissionBlockingWrite},
 		{pattern: "POST /ui/blocking/rule-sets/delete", handler: (*Server).deleteRuleSet, perm: auth.PermissionBlockingWrite},
 		{pattern: "POST /ui/blocking/rule-sets/domains/add", handler: (*Server).addRuleSetDomain, perm: auth.PermissionBlockingWrite},

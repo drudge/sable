@@ -69,6 +69,31 @@ func (server *Server) setRuleSetBlocking(writer http.ResponseWriter, request *ht
 	server.renderRuleSetChange(writer, request, name, message, err)
 }
 
+// setRuleSetRestrictions turns SafeSearch and YouTube's Restricted Mode on
+// or off for a rule set's devices.
+func (server *Server) setRuleSetRestrictions(writer http.ResponseWriter, request *http.Request) {
+	name := request.FormValue("name")
+	safeSearch, youTube := request.FormValue("safe_search") == "on", request.FormValue("youtube_restricted") == "on"
+	message := restrictionsMessage(name, safeSearch, youTube)
+	err := server.ruleSetService().Change(request.Context(), requestActor(request, ""), name, func(set *config.RuleSet) {
+		set.SafeSearch, set.YouTubeRestricted = safeSearch, youTube
+	}, message)
+	server.renderRuleSetChange(writer, request, name, message, err)
+}
+
+func restrictionsMessage(name string, safeSearch, youTube bool) string {
+	switch {
+	case safeSearch && youTube:
+		return "SafeSearch and YouTube Restricted Mode are on for " + name + " devices"
+	case safeSearch:
+		return "SafeSearch is on for " + name + " devices"
+	case youTube:
+		return "YouTube Restricted Mode is on for " + name + " devices"
+	default:
+		return "Restrictions are off for " + name + " devices"
+	}
+}
+
 // setRuleSetLists replaces the block lists a rule set uses with the ones
 // checked in its panel.
 func (server *Server) setRuleSetLists(writer http.ResponseWriter, request *http.Request) {
@@ -186,6 +211,7 @@ func clientEntryKind(client config.Client) string {
 func ruleSetView(set config.RuleSet) pages.RuleSetView {
 	view := pages.RuleSetView{
 		Name: set.Name, Off: set.Off, Lists: slices.Clone(set.Lists),
+		SafeSearch: set.SafeSearch, YouTubeRestricted: set.YouTubeRestricted,
 		Domains: slices.Clone(set.Domains), AllowedDomains: slices.Clone(set.AllowedDomains),
 	}
 	for _, id := range set.Apps {

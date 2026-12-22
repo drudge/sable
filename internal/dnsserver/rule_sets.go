@@ -23,6 +23,10 @@ type RuleSetPolicy struct {
 	// Clients are the IP addresses, CIDR networks and hardware addresses the
 	// set applies to.
 	Clients []string
+	// SafeSearch and YouTubeRestricted point search engines and YouTube at
+	// their restricted servers for the set's clients.
+	SafeSearch        bool
+	YouTubeRestricted bool
 	// Schedules turn blocking on for the set's clients at set times. One that
 	// blocks everything applies even when the set's blocking is off, as a
 	// hold does.
@@ -43,6 +47,8 @@ type ruleSet struct {
 	// schedules is nil for a set without any, so a query checks the clock
 	// only when one could apply.
 	schedules []*schedule
+	// safeSearch and youTubeRestricted turn on the restricted servers.
+	safeSearch, youTubeRestricted bool
 }
 
 // allowList holds allowed names: exact ones, and wildcards that allow every
@@ -122,7 +128,7 @@ func (runtime *Runtime) compileRuleSets(configuration RuntimeConfig) error {
 }
 
 func (runtime *Runtime) compileRuleSet(policy RuleSetPolicy) (ruleSet, error) {
-	set := ruleSet{name: policy.Name, off: policy.Off}
+	set := ruleSet{name: policy.Name, off: policy.Off, safeSearch: policy.SafeSearch, youTubeRestricted: policy.YouTubeRestricted}
 	for _, schedulePolicy := range policy.Schedules {
 		compiled, err := compileSchedule(policy.Name, schedulePolicy)
 		if err != nil {

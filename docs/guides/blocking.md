@@ -42,6 +42,10 @@ Turn it off for the networks Sable serves: open **Settings → Wi-Fi**, tap the 
 
 Changing the blocking response type does not help. NXDOMAIN, zero-address, and custom-address answers all make the request fail, and a custom address pointed at a server that drops connections looks like slow Wi-Fi, which is what Connectivity Assist exists to rescue.
 
+## Keep searches and YouTube family-friendly
+
+Open a rule set on **Blocked → Rule Sets** and turn on **SafeSearch**, **YouTube Restricted Mode**, or both under **Restrictions**. SafeSearch hides explicit results on Google, Bing, and DuckDuckGo for the rule set's devices, whatever each browser is set to. Restricted Mode hides mature videos and comments in the YouTube app and on the web. Devices outside the rule set aren't affected, and the query log shows **Restricted by rule set** for each answer Sable changed. A browser that uses its own encrypted DNS goes around Sable, so turn that off on the devices you're restricting. The settings are in the [configuration reference](../configuration.md#rule-sets).
+
 ## Block at set times
 
 A rule set can block everything, or just some apps, for its devices at set times each week, such as a bedtime. Open the rule set on **Blocked → Rule Sets** and choose **Add Schedule**: pick its days, start and end times, and whether it blocks everything or chosen apps. An end before the start runs into the next morning. While a schedule blocks everything, its devices still reach their allowed domains.

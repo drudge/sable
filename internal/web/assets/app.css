@@ -4763,6 +4763,8 @@ button.insights-headline-subject:focus-visible { outline: 2px solid var(--ring);
 .rule-set-blocking-section { display: grid; gap: var(--space-4); }
 .rule-set-blocking-section .switch-row { margin: 0; }
 .rule-set-blocking-section .rule-set-domains-help { margin: 0; }
+.rule-set-restrictions-form { display: grid; gap: var(--space-3); }
+.rule-set-restrictions-form .switch-row { margin: 0; }
 .rule-set-delete-locked { display: inline-flex; cursor: not-allowed; }
 .rule-set-delete-locked .icon-button:disabled { opacity: .4; pointer-events: none; }
 /* All Your Block Lists needs no list to pick from. */

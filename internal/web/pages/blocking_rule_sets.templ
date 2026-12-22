@@ -21,6 +21,10 @@ type RuleSetView struct {
 	Apps      []RuleSetApp
 	Devices   []RuleSetDevice
 	Schedules []RuleSetSchedule
+	// SafeSearch and YouTubeRestricted say the rule set's devices get
+	// restricted search results and YouTube's Restricted Mode.
+	SafeSearch        bool
+	YouTubeRestricted bool
 }
 
 // RuleSetApp is one app a rule set can block.
@@ -273,6 +277,7 @@ templ RuleSetDrawer(view RuleSetDrawerView) {
 			@ruleSetBlocking(view)
 			@ruleSetDeviceSection(view)
 			if !view.Set.Off {
+				@ruleSetRestrictions(view)
 				@ruleSetApps(view)
 			}
 			@ruleSetSchedules(view)
@@ -375,6 +380,20 @@ templ ruleSetDefaultLists(view RuleSetDrawerView) {
 				</div>
 				@ruleSetListChoices(view.Lists, view.DefaultLists, !view.CanWrite)
 			</fieldset>
+		</form>
+	</section>
+}
+
+// ruleSetRestrictions turns on SafeSearch and YouTube's Restricted Mode for
+// a rule set's devices. Both switches post together, so each change saves
+// the pair.
+templ ruleSetRestrictions(view RuleSetDrawerView) {
+	<section class="query-detail-answer rule-set-domains rule-set-restrictions-section" aria-labelledby="rule-set-restrictions-title">
+		<div class="rule-set-domains-heading"><h3 id="rule-set-restrictions-title">Restrictions</h3></div>
+		<form class="rule-set-restrictions-form" { ruleSetChangeAttrs("/ui/blocking/rule-sets/restrictions")... }>
+			<input type="hidden" name="name" value={ view.Set.Name }/>
+			@components.SwitchField(components.SwitchFieldProps{ID: "rule-set-safe-search", Title: "SafeSearch", Description: "Google, Bing, and DuckDuckGo hide explicit results, whatever the browser is set to.", Name: "safe_search", Value: "on", Checked: view.Set.SafeSearch, Disabled: !view.CanWrite, InputAttrs: templ.Attributes{"data-replica-primary-action": true}})
+			@components.SwitchField(components.SwitchFieldProps{ID: "rule-set-youtube-restricted", Title: "YouTube Restricted Mode", Description: "Hides mature videos and comments in the YouTube app and on the web.", Name: "youtube_restricted", Value: "on", Checked: view.Set.YouTubeRestricted, Disabled: !view.CanWrite, InputAttrs: templ.Attributes{"data-replica-primary-action": true}})
 		</form>
 	</section>
 }

@@ -30,6 +30,10 @@ const (
 	// for a while, by a hold or a rule set's schedule.
 	PolicyHeld    PolicyDecision = "held"
 	PolicyNoMatch PolicyDecision = "no_match"
+	// PolicyRestricted answered a search engine or YouTube with its
+	// restricted servers, by the client's rule set's SafeSearch or YouTube
+	// Restricted Mode. PolicyRule names the server the name was pointed at.
+	PolicyRestricted PolicyDecision = "restricted"
 )
 
 type CacheDecision string
