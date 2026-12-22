@@ -72,6 +72,9 @@ type routerAdapter interface {
 	// saveCredentials seals what the connection step posted, keeping a stored
 	// secret the operator left blank.
 	saveCredentials(*http.Request, pages.RouterWizardView) error
+	// keepCredentials remembers the stored credentials and returns a function
+	// that puts them back, or forgets them when none were stored.
+	keepCredentials(context.Context) func(context.Context) error
 	inventory(context.Context, pages.RouterWizardView) (routers.Inventory, error)
 	preview(context.Context, pages.RouterWizardView, config.RouterSync) (routers.Plan, error)
 	validate(pages.RouterWizardView, config.RouterSync) error
@@ -198,7 +201,7 @@ func routerPreviewName(template, network, zoneName string) string {
 
 func routerStatusView(status routers.Status, display pages.TimeDisplay) pages.RouterStatusView {
 	view := pages.RouterStatusView{
-		Running: status.Running, LastError: status.LastError, Hosts: status.Hosts,
+		Running: status.Running, Replica: status.Replica, LastError: sentenceCase(status.LastError), Hosts: status.Hosts,
 		Added: status.Added, Updated: status.Updated, Removed: status.Removed,
 		ZonesCreated: status.ZonesCreated, Skipped: status.Skipped,
 	}
@@ -546,20 +549,28 @@ func (server *Server) routerWizardConnect(writer http.ResponseWriter, request *h
 		server.renderWizard(writer, request, http.StatusUnprocessableEntity, wizard)
 		return
 	}
+	// The router reads the stored credentials, so the new ones are stored to
+	// try them, and the ones that worked before come back if the router
+	// refuses them or can't be reached. A typo must not stop the running sync.
+	restore := integration.adapter.keepCredentials(request.Context())
 	if err := integration.adapter.saveCredentials(request, wizard); err != nil {
 		wizard.Error = err.Error()
 		server.renderWizard(writer, request, http.StatusUnprocessableEntity, wizard)
 		return
 	}
-	wizard.CredentialsConfigured = true
-	server.recordControlPlaneAudit(request, "integrations."+integration.kind.Key+".credentials",
-		"stored "+integration.kind.Name+" "+integration.kind.Device+" credentials")
 	inventory, err := integration.adapter.inventory(request.Context(), wizard)
 	if err != nil {
+		if restoreErr := restore(request.Context()); restoreErr != nil {
+			server.logger.Warn("restore "+integration.kind.Name+" credentials", "error", restoreErr)
+		}
+		wizard.CredentialsConfigured, _, _ = integration.adapter.credentials(request.Context())
 		wizard.Error = integration.adapter.connectionMessage(err)
 		server.renderWizard(writer, request, http.StatusBadGateway, wizard)
 		return
 	}
+	wizard.CredentialsConfigured = true
+	server.recordControlPlaneAudit(request, "integrations."+integration.kind.Key+".credentials",
+		"stored "+integration.kind.Name+" "+integration.kind.Device+" credentials")
 	wizard.Step = pages.RouterStepNetworks
 	wizard.Networks = routerWizardNetworks(inventory, integration.section(server.config.Current().Config).RouterSync, wizard)
 	if len(wizard.Networks) == 0 {
@@ -852,6 +863,16 @@ func (unifiAdapter) section(configuration config.Config) routerSection {
 	return routerSection{RouterSync: settings.RouterSync, URL: settings.ControllerURL, Site: settings.Site}
 }
 
+func (adapter unifiAdapter) keepCredentials(ctx context.Context) func(context.Context) error {
+	stored, configured := adapter.StoredCredentials(ctx)
+	return func(ctx context.Context) error {
+		if !configured {
+			return adapter.ForgetCredentials(ctx)
+		}
+		return adapter.PutCredentials(ctx, stored)
+	}
+}
+
 func (adapter unifiAdapter) credentials(ctx context.Context) (bool, string, string) {
 	credentials, configured := adapter.StoredCredentials(ctx)
 	return configured, unifiAuthMode(credentials), credentials.Username
@@ -931,6 +952,16 @@ func (opnsenseAdapter) section(configuration config.Config) routerSection {
 	return routerSection{RouterSync: settings.RouterSync, URL: settings.URL}
 }
 
+func (adapter opnsenseAdapter) keepCredentials(ctx context.Context) func(context.Context) error {
+	stored, configured := adapter.StoredCredentials(ctx)
+	return func(ctx context.Context) error {
+		if !configured {
+			return adapter.ForgetCredentials(ctx)
+		}
+		return adapter.PutCredentials(ctx, stored)
+	}
+}
+
 func (adapter opnsenseAdapter) credentials(ctx context.Context) (bool, string, string) {
 	_, configured := adapter.StoredCredentials(ctx)
 	return configured, "api-key", ""
@@ -988,4 +1019,13 @@ func (opnsenseAdapter) connectionMessage(err error) string {
 		return err.Error() + ". OPNsense uses a self-signed certificate: pin its issuer with a CA file, or accept the risk below."
 	}
 	return err.Error()
+}
+
+// sentenceCase capitalizes an error's first letter for display, since Go
+// errors start lowercase and the card shows one as a sentence.
+func sentenceCase(text string) string {
+	if text == "" || text[0] < 'a' || text[0] > 'z' {
+		return text
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
 }

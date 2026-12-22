@@ -273,6 +273,7 @@ type RouterMappingView struct {
 
 type RouterStatusView struct {
 	Running      bool
+	Replica      bool
 	LastSuccess  string
 	NextAttempt  string
 	Duration     string
@@ -1139,6 +1140,8 @@ templ RouterStatusPanel(view RouterAppView) {
 				if view.Enabled && view.Status.NextAttempt != "" {
 					<span>· next { view.Status.NextAttempt }</span>
 				}
+			} else if view.Enabled && view.Status.Replica {
+				<span>The cluster primary synchronizes with the { view.Kind.Device }. This node receives its records through replication.</span>
 			} else if view.Enabled {
 				<span>Waiting for the first synchronization.</span>
 			} else {

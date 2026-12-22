@@ -594,6 +594,26 @@ func TestUniFiWizardReportsRejectedCredentials(t *testing.T) {
 	}
 }
 
+// A key the controller refuses must not replace the one the running sync
+// uses.
+func TestUniFiWizardKeepsTheWorkingKeyWhenANewOneIsRejected(t *testing.T) {
+	t.Parallel()
+	working := unifi.Credentials{APIKey: "good-key"}
+	controller := &testUniFiController{credentials: working, configured: true, inventoryError: unifi.ErrUnauthorized}
+	server, _ := newIntegrationsTestServer(t, controller)
+
+	response := postIntegrations(server, "/ui/integrations/unifi/wizard", url.Values{
+		"wizard_step": {"connect"}, "controller_url": {"https://192.168.1.1"}, "site": {"default"},
+		"auth_mode": {"api-key"}, "api_key": {"typo"},
+	})
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("connect step = %d", response.Code)
+	}
+	if !controller.configured || controller.credentials != working {
+		t.Fatalf("the rejected key replaced the working one: %+v", controller.credentials)
+	}
+}
+
 func TestUniFiWizardRejectsAnUnusableTimeout(t *testing.T) {
 	t.Parallel()
 	controller := &testUniFiController{inventory: testUniFiInventory()}
@@ -765,7 +785,7 @@ func TestUniFiStatusPanelReportsFailure(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status panel = %d", response.Code)
 	}
-	for _, expected := range []string{"controller unreachable", "Last synchronization failed", ">12<", ">3<"} {
+	for _, expected := range []string{"Controller unreachable", "Last synchronization failed", ">12<", ">3<"} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Errorf("status panel does not contain %q", expected)
 		}

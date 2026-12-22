@@ -248,3 +248,53 @@ func TestOPNsenseWizardCanOnlyFindDevices(t *testing.T) {
 		t.Fatalf("saved %+v", saved)
 	}
 }
+
+// A key the firewall refuses must not replace the one the running sync uses.
+func TestOPNsenseWizardKeepsTheWorkingKeyWhenANewOneIsRejected(t *testing.T) {
+	t.Parallel()
+	working := opnsense.Credentials{Key: "good-key", Secret: "good-secret"}
+	controller := &testOPNsenseController{credentials: working, inventoryError: opnsense.ErrUnauthorized}
+	server, _ := newOPNsenseTestServer(t, controller)
+
+	response := postIntegrations(server, "/ui/integrations/opnsense/wizard", url.Values{
+		"wizard_step": {"connect"}, "controller_url": {"https://192.168.1.1"},
+		"api_key": {"good-key"}, "api_secret": {"typo"},
+	})
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("connect step = %d", response.Code)
+	}
+	if controller.credentials != working {
+		t.Fatalf("the rejected pair replaced the working one: %+v", controller.credentials)
+	}
+}
+
+// On a first setup there is nothing to go back to, so a refused key is not
+// kept either.
+func TestOPNsenseWizardForgetsARejectedFirstKey(t *testing.T) {
+	t.Parallel()
+	controller := &testOPNsenseController{inventoryError: opnsense.ErrUnauthorized}
+	server, _ := newOPNsenseTestServer(t, controller)
+
+	postIntegrations(server, "/ui/integrations/opnsense/wizard", url.Values{
+		"wizard_step": {"connect"}, "controller_url": {"https://192.168.1.1"},
+		"api_key": {"wrong"}, "api_secret": {"wrong"},
+	})
+	if controller.credentials.Configured() || controller.forgotten != 1 {
+		t.Fatalf("kept a refused first key: %+v (forgotten %d)", controller.credentials, controller.forgotten)
+	}
+}
+
+// A replica never synchronizes itself, so its card says the primary does
+// rather than waiting for a first sync that won't come.
+func TestOPNsenseCardOnAReplicaNamesThePrimary(t *testing.T) {
+	t.Parallel()
+	controller := &testOPNsenseController{status: routers.Status{Enabled: true, Replica: true}}
+	server, configuration := newOPNsenseTestServer(t, controller)
+	configuration.snapshot.Config.OPNsense = config.OPNsense{URL: "https://192.168.1.1"}
+	configuration.snapshot.Config.OPNsense.Enabled = true
+
+	body := serveRequest(server, http.MethodGet, "/ui/integrations/opnsense/status").Body.String()
+	if !strings.Contains(body, "The cluster primary synchronizes with the firewall") || strings.Contains(body, "Waiting for the first synchronization") {
+		t.Fatalf("replica status panel = %s", body)
+	}
+}

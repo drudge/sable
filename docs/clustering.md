@@ -143,7 +143,7 @@ Replicated state includes:
 - resolver, cache, TSIG, blocking, and query-log runtime settings;
 - devices (`[[clients]]`): their names, types, and blocking rule sets;
 - Dynamic DNS settings and external provider credentials;
-- UniFi settings and controller credentials;
+- UniFi and OPNsense settings, and the controller and firewall credentials;
 - OpenID Connect settings, client secret, linked identities, and role mappings;
 - alert settings, every destination with its URL, keys, and header values,
   the key browser pushes are signed with, and the browsers that turned alerts
@@ -244,7 +244,7 @@ versions.
 
 Each node's Insights reads its own query log, but the addresses Insights ties
 to hardware come from the lead. The lead reads its host's neighbor table and
-the UniFi controller, and hands replicas what it learned: everything from the
+the UniFi controller or OPNsense firewall, and hands replicas what it learned: everything from the
 last two weeks when a replica first synchronizes and again every 12 hours, and
 the last 15 minutes' sightings once a minute. A replica in a container, or on
 a network where it cannot see client hardware addresses, then names devices
