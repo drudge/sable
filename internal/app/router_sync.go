@@ -155,6 +155,7 @@ func (syncer *routerSyncer[S, C, O]) Status() routers.Status {
 	status := syncer.status
 	status.HostsByNetwork = maps.Clone(syncer.status.HostsByNetwork)
 	status.Enabled = syncer.settings().Runnable()
+	status.Replica = syncer.writable != nil && !syncer.writable()
 	return status
 }
 

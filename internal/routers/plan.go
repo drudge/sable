@@ -8,6 +8,9 @@ import "github.com/drudge/sable/internal/jobstatus"
 type Status struct {
 	jobstatus.Attempts
 	Enabled bool
+	// Replica marks a node that leaves synchronization to the cluster's
+	// writable node and receives its records through replication.
+	Replica bool
 	Hosts   int
 	// HostsByNetwork counts the hosts the router reported on each mapped
 	// network, keyed by network ID, so the console can show a per-network total
