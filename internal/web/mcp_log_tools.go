@@ -194,6 +194,11 @@ func (server *Server) mcpKnownSecrets(ctx context.Context) []string {
 			secrets = append(secrets, credentials.APIKey, credentials.Password)
 		}
 	}
+	if server.opnsense != nil {
+		if credentials, found := server.opnsense.StoredCredentials(ctx); found {
+			secrets = append(secrets, credentials.Key, credentials.Secret)
+		}
+	}
 	if server.alerts != nil {
 		for _, destination := range server.alerts.Destinations(ctx) {
 			secrets = append(secrets, destination.URL, destination.PushoverToken, destination.PushoverUser)

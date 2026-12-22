@@ -87,24 +87,24 @@ func (steps WizardSteps) Back(current, target string, skip func(string) bool) (s
 	return target, true
 }
 
-// The UniFi wizard's steps.
+// The router wizard's steps, shared by UniFi and OPNsense.
 const (
-	UniFiStepConnect  = "connect"
-	UniFiStepNetworks = "networks"
-	UniFiStepZones    = "zones"
-	UniFiStepReview   = "review"
+	RouterStepConnect  = "connect"
+	RouterStepNetworks = "networks"
+	RouterStepZones    = "zones"
+	RouterStepReview   = "review"
 )
 
-// UniFiWizardSteps orders the UniFi wizard.
-var UniFiWizardSteps = WizardSteps{UniFiStepConnect, UniFiStepNetworks, UniFiStepZones, UniFiStepReview}
+// RouterWizardSteps orders the router wizard.
+var RouterWizardSteps = WizardSteps{RouterStepConnect, RouterStepNetworks, RouterStepZones, RouterStepReview}
 
-// SkipsStep reports whether the UniFi wizard passes over step. With no network
+// SkipsStep reports whether the router wizard passes over step. With no network
 // selected there are no zones to map, in either direction.
-func (wizard UniFiWizardView) SkipsStep(step string) bool {
-	return step == UniFiStepZones && len(wizard.Selected) == 0
+func (wizard RouterWizardView) SkipsStep(step string) bool {
+	return step == RouterStepZones && len(wizard.Selected) == 0
 }
 
-// The SSO wizard's steps, named the same way the UniFi wizard names its own.
+// The SSO wizard's steps, named the same way the router wizard names its own.
 const (
 	SSOStepProvider = "provider"
 	SSOStepClaims   = "claims"
