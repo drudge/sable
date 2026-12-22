@@ -113,7 +113,7 @@ func TestOPNsenseWizardWalksFromConnectionToEnabled(t *testing.T) {
 	if controller.inventoriedFor.URL != "https://192.168.1.1" || !controller.inventoriedFor.Insecure {
 		t.Fatalf("inventory read with %+v", controller.inventoriedFor)
 	}
-	for _, expected := range []string{"Default", "192.168.1.0/24", "Static DHCP mappings", "Active DHCP leases"} {
+	for _, expected := range []string{"Default", "192.168.1.0/24", "Static DHCP mappings", "Active DHCP leases", "<small>Interfaces</small>"} {
 		if !strings.Contains(connect.Body.String(), expected) {
 			t.Errorf("interfaces step does not contain %q", expected)
 		}

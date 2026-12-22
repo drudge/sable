@@ -1197,7 +1197,7 @@ templ RouterWizardDialog(view RouterAppView) {
 	@components.Dialog(components.DialogProps{ID: view.Kind.IDFor("setup-dialog"), TitleID: view.Kind.IDFor("setup-title"), Title: "Set Up " + view.Kind.Title, Description: "Publish " + view.Kind.Name + " hosts into zones Sable is authoritative for", Class: "isotope-form-dialog unifi-wizard-dialog", Attrs: templ.Attributes{"data-dialog-auto-open": "true"}, CloseHref: "/integrations"}) {
 		<form hx-post={ view.Kind.Route("wizard") } hx-target="#integrations-content" hx-swap="outerHTML" hx-disable="find button[type='submit']">
 			<div class="isotope-dialog-body">
-				@RouterWizardProgress(view.Wizard.Step)
+				@RouterWizardProgress(view.Kind, view.Wizard.Step)
 				if view.Wizard.Error != "" {
 					<div class="unifi-status error">@Icon("alert-triangle")<div><strong>{ unifiStepProblem(view.Kind, view.Wizard.Step) }</strong><span>{ view.Wizard.Error }</span></div></div>
 				}
@@ -1217,11 +1217,11 @@ templ RouterWizardDialog(view RouterAppView) {
 	}
 }
 
-templ RouterWizardProgress(step string) {
+templ RouterWizardProgress(kind RouterKind, step string) {
 	<div class="wizard-progress" aria-label={ fmt.Sprintf("Step %d of 4", RouterWizardSteps.Position(step)) }>
 		@RouterWizardStepMarker(step, 1, RouterStepConnect, "Connect")
 		<i></i>
-		@RouterWizardStepMarker(step, 2, RouterStepNetworks, "Networks")
+		@RouterWizardStepMarker(step, 2, RouterStepNetworks, capitalize(kind.Network)+"s")
 		<i></i>
 		@RouterWizardStepMarker(step, 3, RouterStepZones, "Zones")
 		<i></i>
@@ -1691,13 +1691,17 @@ func unifiBadgeLabel(view RouterAppView) string {
 }
 
 func unifiSourceLabel(view RouterAppView) string {
+	reservations, active := "Reservations", "connected clients"
+	if view.Kind.Key == OPNsenseRouter.Key {
+		reservations, active = "Static mappings", "active leases"
+	}
 	switch {
 	case view.SyncReservations && view.SyncActive:
-		return "Reservations and connected clients"
+		return reservations + " and " + active
 	case view.SyncReservations:
-		return "Reservations only"
+		return reservations + " only"
 	case view.SyncActive:
-		return "Connected clients only"
+		return capitalize(active) + " only"
 	default:
 		return "Nothing selected"
 	}
