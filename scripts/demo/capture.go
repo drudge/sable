@@ -137,12 +137,12 @@ func startSessionProxy(consoleURL, session string) (*sessionProxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for screenshot proxy: %w", err)
 	}
-	reverse := httputil.NewSingleHostReverseProxy(target)
-	director := reverse.Director
-	reverse.Director = func(request *http.Request) {
-		director(request)
-		request.Header.Set("Cookie", session)
-	}
+	reverse := &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
+		request.SetURL(target)
+		// Keep the browser's Host, as the single-host proxy this replaced did.
+		request.Out.Host = request.In.Host
+		request.Out.Header.Set("Cookie", session)
+	}}
 	proxy := &sessionProxy{
 		server:  &http.Server{Handler: reverse, ReadHeaderTimeout: 5 * time.Second},
 		address: listener.Addr().String(),

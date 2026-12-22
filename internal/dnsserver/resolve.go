@@ -326,7 +326,7 @@ func (handler *Handler) resolveRequest(request *dns.Msg, name string, runtime *R
 	if !admitted {
 		return recursionRefused(request)
 	}
-	if runtime.staleMaxWait > 0 && runtime.cache.HasStale(request) {
+	if runtime.cache.HasStale(request) {
 		result = handler.resolveWithStaleWait(request, name, runtime, forwarders, clientIP, release)
 	} else {
 		defer release()
@@ -496,23 +496,26 @@ func (handler *Handler) resolveWithStaleWait(request *dns.Msg, name string, runt
 		defer release()
 		result <- handler.resolveShared(handler.backgroundContext, request.Copy(), name, runtime, forwarders, false, clientIP)
 	}()
-	timer := time.NewTimer(runtime.staleMaxWait)
-	defer timer.Stop()
-	select {
-	case resolved := <-result:
-		return handler.settleStaleWait(request, runtime, resolved)
-	case <-timer.C:
-		if response, found := runtime.cache.GetStale(request); found {
-			handler.cacheHits.Add(1)
-			prepareResponseForClient(response, request)
-			return staleResolution(response)
+	// A zero wait is the optimistic mode: the expired answer goes out at once
+	// and the refresh above replaces it for the next client.
+	if runtime.staleMaxWait > 0 {
+		timer := time.NewTimer(runtime.staleMaxWait)
+		defer timer.Stop()
+		select {
+		case resolved := <-result:
+			return handler.settleStaleWait(request, runtime, resolved)
+		case <-timer.C:
 		}
-		// Nothing stale to serve, so wait for the network after all. Its
-		// answer gets the same nil and transient-failure handling as an
-		// answer that came back in time; a nil response here used to reach
-		// the writer.
-		return handler.settleStaleWait(request, runtime, <-result)
 	}
+	if response, found := runtime.cache.GetStale(request); found {
+		handler.cacheHits.Add(1)
+		prepareResponseForClient(response, request)
+		return staleResolution(response)
+	}
+	// Nothing stale to serve, so wait for the network after all. Its answer
+	// gets the same nil and transient-failure handling as an answer that came
+	// back in time; a nil response here used to reach the writer.
+	return handler.settleStaleWait(request, runtime, <-result)
 }
 
 // settleStaleWait turns the network's answer into the client's: the answer

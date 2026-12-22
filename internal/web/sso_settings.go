@@ -518,52 +518,6 @@ func (server *Server) removeSSO(writer http.ResponseWriter, request *http.Reques
 	server.renderIntegrationsMutation(writer, request, http.StatusOK, "Single sign-on removed.", "")
 }
 
-// ssoSettingsFromForm reads the editor dialog. Enabling happens here because
-// an operator who fills the form in has said what they want it to do.
-func ssoSettingsFromForm(request *http.Request) config.OIDC {
-	settings := config.DefaultOIDC()
-	settings.Enabled = true
-	settings.DisplayName = strings.TrimSpace(request.FormValue("display_name"))
-	settings.Issuer = strings.TrimSpace(request.FormValue("issuer"))
-	settings.ClientID = strings.TrimSpace(request.FormValue("client_id"))
-	settings.RedirectURL = strings.TrimSpace(request.FormValue("redirect_url"))
-	if scopes := strings.Fields(request.FormValue("scopes")); len(scopes) > 0 {
-		settings.Scopes = scopes
-	}
-	if claim := strings.TrimSpace(request.FormValue("username_claim")); claim != "" {
-		settings.UsernameClaim = claim
-	}
-	if claim := strings.TrimSpace(request.FormValue("groups_claim")); claim != "" {
-		settings.GroupsClaim = claim
-	}
-	settings.Provision = request.FormValue("provision") == "true"
-	settings.LinkByVerifiedEmail = request.FormValue("link_by_email") == "true"
-	settings.SyncRoles = request.FormValue("sync_roles") == "true"
-	settings.DefaultRoles = splitRoleList(request.FormValue("default_roles"))
-	settings.RoleMappings = ssoMappingsFromForm(request)
-	return settings
-}
-
-// ssoMappingsFromForm pairs the group and role inputs by position. A row with
-// either half blank is dropped, which is how a mapping is deleted.
-func ssoMappingsFromForm(request *http.Request) []config.OIDCRoleMapping {
-	groups := request.Form["mapping_group"]
-	roles := request.Form["mapping_role"]
-	mappings := make([]config.OIDCRoleMapping, 0, len(groups))
-	for index, group := range groups {
-		group = strings.TrimSpace(group)
-		role := ""
-		if index < len(roles) {
-			role = strings.TrimSpace(roles[index])
-		}
-		if group == "" || role == "" {
-			continue
-		}
-		mappings = append(mappings, config.OIDCRoleMapping{Group: group, Role: role})
-	}
-	return mappings
-}
-
 func splitRoleList(value string) []string {
 	roles := make([]string, 0)
 	for _, entry := range strings.Split(value, ",") {
@@ -572,25 +526,4 @@ func splitRoleList(value string) []string {
 		}
 	}
 	return roles
-}
-
-// ssoFormEcho turns rejected settings back into a view so the dialog reopens
-// with what the operator typed rather than with what is saved.
-func ssoFormEcho(settings config.OIDC) pages.SSOAppView {
-	return pages.SSOAppView{
-		Available:    true,
-		Configured:   true,
-		Enabled:      settings.Enabled,
-		Label:        settings.Label(),
-		Issuer:       settings.Issuer,
-		ClientID:     settings.ClientID,
-		RedirectURL:  settings.RedirectURL,
-		Scopes:       strings.Join(settings.Scopes, " "),
-		GroupsClaim:  settings.GroupsClaim,
-		Provision:    settings.Provision,
-		LinkByEmail:  settings.LinkByVerifiedEmail,
-		SyncRoles:    settings.SyncRoles,
-		DefaultRoles: strings.Join(settings.DefaultRoles, ", "),
-		Mappings:     ssoMappingViews(settings.RoleMappings),
-	}
 }

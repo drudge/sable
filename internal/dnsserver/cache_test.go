@@ -373,6 +373,55 @@ func TestHandlerReturnsStaleAfterConfiguredMaximumWait(t *testing.T) {
 	}
 }
 
+func TestHandlerZeroStaleWaitAnswersAtOnceAndRefreshes(t *testing.T) {
+	t.Parallel()
+
+	configuration := testRuntimeConfig()
+	configuration.CacheSize = 4
+	configuration.ServeStale = true
+	configuration.CacheStaleTTL = 60
+	configuration.CacheStaleAnswerTTL = 12
+	configuration.CacheStaleResetTTL = 10
+	configuration.CacheStaleMaxWait = 0
+	configuration.Timeout = 5 * time.Second
+	runtime, err := Compile(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, time.August, 8, 0, 0, 0, 0, time.UTC)
+	runtime.cache.now = func() time.Time { return clock }
+	request := cacheRequest("optimistic.example.", 1)
+	runtime.cache.Set(request, positiveResponse(request, 5), true)
+	clock = clock.Add(5 * time.Second)
+	handler := NewHandler(runtime)
+	release := make(chan struct{})
+	handler.upstreamExchange = func(ctx context.Context, query *dns.Msg, _ string, _ time.Duration) (*dns.Msg, error) {
+		select {
+		case <-release:
+			return positiveResponse(query, 300), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	result := handler.resolve(request, runtime)
+	if result.source != querylog.SourceCache || len(result.response.Answer) != 1 || result.response.Answer[0].Header().Ttl != 12 {
+		t.Fatalf("optimistic resolution = source %q response %+v, want the stale answer with TTL 12", result.source, result.response)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		response, found := runtime.cache.Get(request)
+		if found && response.Answer[0].Header().Ttl > 12 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background refresh never replaced the stale entry: found = %v, TTL = %v", found, cachedAnswerTTL(response, found))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestResponseCacheRemainsBounded(t *testing.T) {
 	t.Parallel()
 
@@ -889,5 +938,63 @@ func TestResponseCacheStopsAtSignatureExpiration(t *testing.T) {
 	expired.Answer[len(expired.Answer)-1].(*dns.RRSIG).Expiration = uint32(clock.Add(-time.Second).Unix())
 	if cache.Set(request, expired, true) {
 		t.Fatal("Set() kept a response whose signature had already expired")
+	}
+}
+
+// A question that keeps failing is asked less often each time (RFC 9520
+// section 3.2): the cached failure doubles from the failure TTL to five
+// minutes, an answer that finally arrives ends the streak, and a failure long
+// after the last one starts over.
+func TestResponseCacheBacksOffRepeatedFailures(t *testing.T) {
+	t.Parallel()
+	clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	cache := NewResponseCacheWithOptions(16, CacheOptions{FailureTTL: 10})
+	cache.now = func() time.Time { return clock }
+	request := new(dns.Msg)
+	request.SetQuestion("down.example.", dns.TypeA)
+	fail := func() uint32 {
+		t.Helper()
+		if !cache.Set(request, errorResponse(request, dns.RcodeServerFailure), true) {
+			t.Fatal("failure was not cached")
+		}
+		cached, found := cache.Get(request)
+		if !found || cached.Rcode != dns.RcodeServerFailure {
+			t.Fatalf("cached failure = %v, %v", cached, found)
+		}
+		lifetime := uint32(0)
+		for clock = clock.Add(time.Second); ; clock = clock.Add(time.Second) {
+			lifetime++
+			if _, found := cache.Get(request); !found {
+				return lifetime
+			}
+		}
+	}
+	for _, want := range []uint32{10, 20, 40, 80, 160, 300, 300} {
+		if got := fail(); got != want {
+			t.Fatalf("failure cached for %ds, want %ds", got, want)
+		}
+	}
+	if swept := cache.SweepExpired(); swept != 0 {
+		t.Fatalf("sweep dropped %d entries; the streak should outlive the expired failure", swept)
+	}
+	answer := new(dns.Msg)
+	answer.SetReply(request)
+	answer.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "down.example.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 1}, A: []byte{192, 0, 2, 1}}}
+	cache.Set(request, answer, true)
+	clock = clock.Add(time.Second)
+	if got := fail(); got != 10 {
+		t.Fatalf("failure after an answer cached for %ds, want the streak to start over at 10s", got)
+	}
+	fail()
+	clock = clock.Add(time.Hour)
+	if got := fail(); got != 10 {
+		t.Fatalf("failure an hour later cached for %ds, want 10s", got)
+	}
+	if swept := cache.SweepExpired(); swept != 0 {
+		t.Fatalf("sweep dropped %d entries inside the streak's memory", swept)
+	}
+	clock = clock.Add(time.Minute)
+	if swept := cache.SweepExpired(); swept != 1 {
+		t.Fatalf("sweep dropped %d entries after the streak was forgotten, want 1", swept)
 	}
 }

@@ -387,6 +387,9 @@ func (service *Service) CreateUser(ctx context.Context, principal Principal, use
 	if len(roles) == 0 {
 		return errors.New("at least one role is required")
 	}
+	if err := requireRolesHeld(ctx, store, principal, roles); err != nil {
+		return err
+	}
 	webAccess, err := store.RolesHaveSurface(ctx, roles, SurfaceWeb)
 	if err != nil {
 		return err
@@ -420,6 +423,9 @@ func (service *Service) UpdateUserProfile(ctx context.Context, principal Princip
 	if !ok {
 		return errors.New("administration store is unavailable")
 	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
+	}
 	normalized, err := normalizeUsername(username)
 	if err != nil {
 		return err
@@ -443,6 +449,12 @@ func (service *Service) SetUserRoles(ctx context.Context, principal Principal, u
 	if !ok {
 		return errors.New("administration store is unavailable")
 	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
+	}
+	if err := requireRolesHeld(ctx, store, principal, roles); err != nil {
+		return err
+	}
 	if len(roles) == 0 {
 		return errors.New("at least one role is required")
 	}
@@ -464,6 +476,9 @@ func (service *Service) SetUserDisabled(ctx context.Context, principal Principal
 	if !ok {
 		return errors.New("administration store is unavailable")
 	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
+	}
 	err := store.SetUserDisabled(ctx, userID, disabled, service.now())
 	if err == nil {
 		service.audit(ctx, &principal.UserID, "user.status.update", clientIP, userAgent, "user_id="+formatID(userID))
@@ -482,6 +497,9 @@ func (service *Service) SetPasswordLogin(ctx context.Context, principal Principa
 	store, ok := service.store.(AdministrationStore)
 	if !ok {
 		return errors.New("administration store is unavailable")
+	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
 	}
 	err := store.SetPasswordLogin(ctx, userID, allowed, service.now())
 	if err == nil {
@@ -504,6 +522,9 @@ func (service *Service) UnlinkIdentity(ctx context.Context, principal Principal,
 	if !ok {
 		return errors.New("administration store is unavailable")
 	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
+	}
 	err := store.UnlinkIdentity(ctx, userID, provider)
 	if err == nil {
 		service.audit(ctx, &principal.UserID, "user.identity.unlink", clientIP, userAgent,
@@ -522,6 +543,9 @@ func (service *Service) SetUserPassword(ctx context.Context, principal Principal
 	store, ok := service.store.(AdministrationStore)
 	if !ok {
 		return errors.New("administration store is unavailable")
+	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
 	}
 	if !service.acquirePasswordOperation() {
 		return ErrRateLimited
@@ -549,6 +573,9 @@ func (service *Service) DeleteUser(ctx context.Context, principal Principal, use
 	if !ok {
 		return errors.New("administration store is unavailable")
 	}
+	if err := requireUserHeld(ctx, store, principal, userID); err != nil {
+		return err
+	}
 	err := store.DeleteUser(ctx, userID)
 	if err == nil {
 		service.audit(ctx, &principal.UserID, "user.delete", clientIP, userAgent, "user_id="+formatID(userID))
@@ -572,6 +599,9 @@ func (service *Service) CreateRole(ctx context.Context, principal Principal, nam
 	if err != nil {
 		return err
 	}
+	if err := requireHeld(principal, grants); err != nil {
+		return err
+	}
 	_, err = store.CreateRole(ctx, name, strings.TrimSpace(description), grants, service.now())
 	if err == nil {
 		service.audit(ctx, &principal.UserID, "role.create", clientIP, userAgent, "name="+name)
@@ -591,6 +621,12 @@ func (service *Service) SetRoleGrants(ctx context.Context, principal Principal, 
 	if err != nil {
 		return err
 	}
+	if err := requireHeld(principal, grants); err != nil {
+		return err
+	}
+	if err := requireRoleHeld(ctx, store, principal, roleID); err != nil {
+		return err
+	}
 	err = store.SetRoleGrants(ctx, roleID, grants, service.now())
 	if err == nil {
 		service.audit(ctx, &principal.UserID, "role.grants.update", clientIP, userAgent, "role_id="+formatID(roleID))
@@ -605,6 +641,9 @@ func (service *Service) DeleteRole(ctx context.Context, principal Principal, rol
 	store, ok := service.store.(AdministrationStore)
 	if !ok {
 		return errors.New("administration store is unavailable")
+	}
+	if err := requireRoleHeld(ctx, store, principal, roleID); err != nil {
+		return err
 	}
 	err := store.DeleteRole(ctx, roleID)
 	if err == nil {

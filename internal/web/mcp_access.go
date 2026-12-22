@@ -177,7 +177,7 @@ func (server *Server) saveMCPGroup(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	ok, message := true, ""
-	name := remembered
+	var name string
 	if index := slices.IndexFunc(snapshot.Roles, func(role auth.Role) bool { return remembered != "" && strings.EqualFold(role.Name, remembered) }); index >= 0 {
 		role := snapshot.Roles[index]
 		if err := server.administrator.SetRoleGrants(request.Context(), principal, role.ID, mcpRoleGrants(grants), clientIP, userAgent); err != nil {

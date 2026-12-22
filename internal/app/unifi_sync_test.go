@@ -228,6 +228,30 @@ func TestUniFiSyncIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestUniFiSyncKeepsAHostThroughAShortAbsence(t *testing.T) {
+	editor := &stubZoneEditor{}
+	syncer := newTestSyncer(t, testSettings(mapping("net-lan", "Default", "clients.example.net")), editor, &stubReader{inventory: testInventory()})
+	syncer.runOnce(t.Context())
+	before := editor.zone(t, "clients.example.net")
+	updates := editor.updates
+
+	// Every client drops out of the controller's list for a few minutes, as
+	// phones do when their Wi-Fi naps. Their records stay put.
+	reader := &stubReader{inventory: unifi.Inventory{Networks: testInventory().Networks}}
+	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
+	syncer.controller = nil
+	syncer.now = func() time.Time { return syncTestTime.Add(5 * time.Minute) }
+	syncer.runOnce(t.Context())
+
+	after := editor.zone(t, "clients.example.net")
+	if !reflect.DeepEqual(before.Records, after.Records) {
+		t.Fatalf("records changed during a short absence:\n%+v\n%+v", before.Records, after.Records)
+	}
+	if status := syncer.Status(); status.Removed != 0 || editor.updates != updates+1 {
+		t.Fatalf("short absence: status %+v, updates %d; want nothing removed and no new zone revision", status, editor.updates)
+	}
+}
+
 func TestUniFiSyncLeavesHandAuthoredRecordsAlone(t *testing.T) {
 	editor := &stubZoneEditor{}
 	syncer := newTestSyncer(t, testSettings(mapping("net-lan", "Default", "clients.example.net")), editor, &stubReader{inventory: testInventory()})
@@ -242,11 +266,13 @@ func TestUniFiSyncLeavesHandAuthoredRecordsAlone(t *testing.T) {
 		t.Fatalf("add manual record: %v", err)
 	}
 
-	// The printer leaves the network entirely, so its synchronized record must
-	// be removed while the hand-authored record stays.
+	// The printer leaves the network entirely, so once the grace period is
+	// over its synchronized record must be removed while the hand-authored
+	// record stays.
 	reader := &stubReader{inventory: unifi.Inventory{Networks: testInventory().Networks}}
 	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
 	syncer.controller = nil // the sync keeps its client between runs
+	syncer.now = func() time.Time { return syncTestTime.Add(unifi.HostGrace) }
 	syncer.runOnce(t.Context())
 
 	forward := editor.zone(t, "clients.example.net")

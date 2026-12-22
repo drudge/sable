@@ -82,30 +82,6 @@ func decodeEnrollmentBundle(value string) (string, []byte, error) {
 	return strings.TrimSpace(bundle.Token), trustAnchor, nil
 }
 
-func loadClusterTrustAnchor(directory, configuredFile string) (string, []byte, error) {
-	configuredFile = strings.TrimSpace(configuredFile)
-	file := configuredFile
-	if file == "" {
-		persisted := filepath.Join(directory, persistedTrustAnchorFileName)
-		if _, err := os.Stat(persisted); err == nil {
-			file = persisted
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", nil, fmt.Errorf("inspect cluster trust anchor: %w", err)
-		}
-	}
-	if file == "" {
-		return "", nil, nil
-	}
-	contents, err := os.ReadFile(file)
-	if err != nil {
-		return "", nil, fmt.Errorf("read cluster trust anchor: %w", err)
-	}
-	if err := validateClusterTrustAnchor(contents); err != nil {
-		return "", nil, err
-	}
-	return file, contents, nil
-}
-
 func loadPersistedClusterTrustAnchor(directory string) (string, []byte, error) {
 	file := filepath.Join(directory, persistedTrustAnchorFileName)
 	contents, err := os.ReadFile(file)
