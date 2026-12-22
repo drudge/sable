@@ -200,9 +200,7 @@ func (scope *DHCPScope) normalize() {
 		}
 	}
 	for index := range scope.Ranges {
-		pool := &scope.Ranges[index]
-		pool.Start, pool.End = canonicalAddress(pool.Start), canonicalAddress(pool.End)
-		pool.Node = strings.TrimSpace(pool.Node)
+		scope.Ranges[index].Normalize()
 	}
 	for index := range scope.Reservations {
 		reservation := &scope.Reservations[index]
@@ -217,6 +215,13 @@ func (scope *DHCPScope) normalize() {
 		scope.Options[index].Hex = strings.ToLower(strings.TrimSpace(scope.Options[index].Hex))
 		canonicalizeEach(scope.Options[index].Value, strings.TrimSpace)
 	}
+}
+
+// Normalize writes the range's addresses in the form the settings store, an
+// IPv4-mapped IPv6 address (RFC 4291, section 2.5.5.2) as plain IPv4.
+func (pool *DHCPRange) Normalize() {
+	pool.Start, pool.End = canonicalAddress(pool.Start), canonicalAddress(pool.End)
+	pool.Node = strings.TrimSpace(pool.Node)
 }
 
 func canonicalizeEach(values []string, canonical func(string) string) {
