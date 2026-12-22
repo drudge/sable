@@ -334,7 +334,7 @@ func unifiSettingsFromWizard(wizard pages.UniFiWizardView, networks []pages.UniF
 		if template == "" {
 			template = routers.DefaultHostnameTemplate
 		}
-		settings.Networks = append(settings.Networks, config.UniFiNetwork{
+		settings.Networks = append(settings.Networks, config.RouterNetwork{
 			ID: network.ID, Name: network.Name, Zone: normalizeZoneName(network.Zone),
 			HostnameTemplate: template, TTL: network.TTL, Reverse: network.Reverse, Enabled: true,
 		})
@@ -589,7 +589,7 @@ func unifiConnectionMessage(err error) string {
 // operator already saved, so re-running the wizard shows current choices.
 func unifiWizardNetworks(inventory routers.Inventory, settings config.UniFi, wizard pages.UniFiWizardView) []pages.UniFiWizardNetworkView {
 	counts := inventory.HostCounts()
-	existing := make(map[string]config.UniFiNetwork, len(settings.Networks))
+	existing := make(map[string]config.RouterNetwork, len(settings.Networks))
 	for _, network := range settings.Networks {
 		existing[network.ID] = network
 	}
@@ -835,23 +835,6 @@ func (server *Server) renderWizard(writer http.ResponseWriter, request *http.Req
 	view.UniFi.Wizard = wizard
 	writeFragmentStatus(writer, status)
 	server.render(writer, request, pages.IntegrationsContent(view))
-}
-
-// zoneRecordSourceLabel names the integration that owns a record so the zone
-// editor can show why a row is read-only.
-func zoneRecordSourceLabel(source string) string {
-	switch source {
-	case zone.SourceUniFi:
-		return "UniFi"
-	case zone.SourceAlias:
-		return "Alias"
-	case zone.SourceDHCP:
-		return "DHCP"
-	case "":
-		return ""
-	default:
-		return source
-	}
 }
 
 // mcpUseSummary says who last used the MCP server and with what, such as

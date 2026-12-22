@@ -24,13 +24,14 @@ var syncTestTime = time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
 
 type stubConfiguration struct {
 	settings    config.UniFi
+	opnsense    config.OPNsense
 	insightsOff bool
 	dhcp        config.DHCP
 }
 
 func (stub *stubConfiguration) Current() config.Snapshot {
 	return config.Snapshot{Config: config.Config{
-		UniFi: stub.settings, Insights: config.Insights{Enabled: !stub.insightsOff}, DHCP: stub.dhcp,
+		UniFi: stub.settings, OPNsense: stub.opnsense, Insights: config.Insights{Enabled: !stub.insightsOff}, DHCP: stub.dhcp,
 	}}
 }
 
@@ -128,7 +129,7 @@ func testInventory() routers.Inventory {
 	}
 }
 
-func testSettings(networks ...config.UniFiNetwork) config.UniFi {
+func testSettings(networks ...config.RouterNetwork) config.UniFi {
 	return config.UniFi{
 		Enabled:       true,
 		ControllerURL: "https://unifi.example",
@@ -139,8 +140,8 @@ func testSettings(networks ...config.UniFiNetwork) config.UniFi {
 	}
 }
 
-func mapping(id, name, zoneName string) config.UniFiNetwork {
-	return config.UniFiNetwork{
+func mapping(id, name, zoneName string) config.RouterNetwork {
+	return config.RouterNetwork{
 		ID: id, Name: name, Zone: zoneName,
 		HostnameTemplate: routers.DefaultHostnameTemplate,
 		TTL:              300, Reverse: true, Enabled: true,
@@ -157,7 +158,7 @@ func newTestSyncer(t *testing.T, settings config.UniFi, editor *stubZoneEditor, 
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	syncer.now = func() time.Time { return syncTestTime }
-	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
+	syncer.newReader = func(unifi.Options) (routerInventoryReader, error) { return reader, nil }
 	return syncer
 }
 
@@ -239,8 +240,8 @@ func TestUniFiSyncKeepsAHostThroughAShortAbsence(t *testing.T) {
 	// Every client drops out of the controller's list for a few minutes, as
 	// phones do when their Wi-Fi naps. Their records stay put.
 	reader := &stubReader{inventory: routers.Inventory{Networks: testInventory().Networks}}
-	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
-	syncer.controller = nil
+	syncer.newReader = func(unifi.Options) (routerInventoryReader, error) { return reader, nil }
+	syncer.reader = nil
 	syncer.now = func() time.Time { return syncTestTime.Add(5 * time.Minute) }
 	syncer.runOnce(t.Context())
 
@@ -271,8 +272,8 @@ func TestUniFiSyncLeavesHandAuthoredRecordsAlone(t *testing.T) {
 	// over its synchronized record must be removed while the hand-authored
 	// record stays.
 	reader := &stubReader{inventory: routers.Inventory{Networks: testInventory().Networks}}
-	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
-	syncer.controller = nil // the sync keeps its client between runs
+	syncer.newReader = func(unifi.Options) (routerInventoryReader, error) { return reader, nil }
+	syncer.reader = nil // the sync keeps its client between runs
 	syncer.now = func() time.Time { return syncTestTime.Add(routers.HostGrace) }
 	syncer.runOnce(t.Context())
 
@@ -756,7 +757,7 @@ func TestUniFiSyncNowDuringAnAttemptKeepsRunning(t *testing.T) {
 	settings := testSettings(mapping("net-lan", "Default", "clients.example.net"))
 	syncer := newTestSyncer(t, settings, &stubZoneEditor{}, &stubReader{})
 	reader := blockingReader{reading: make(chan struct{}), release: make(chan struct{})}
-	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
+	syncer.newReader = func(unifi.Options) (routerInventoryReader, error) { return reader, nil }
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -791,7 +792,7 @@ func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
 	syncer := newTestSyncer(t, settings, &stubZoneEditor{}, nil)
 	syncer.configuration = configuration
 	var built []*closingReader
-	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) {
+	syncer.newReader = func(unifi.Options) (routerInventoryReader, error) {
 		reader := &closingReader{stubReader: stubReader{inventory: testInventory()}}
 		built = append(built, reader)
 		return reader, nil
@@ -812,7 +813,7 @@ func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
 	if _, err := syncer.Inventory(t.Context(), settings); err != nil {
 		t.Fatal(err)
 	}
-	if len(built) != 2 || built[1].closed != 1 || syncer.controller != built[0] {
+	if len(built) != 2 || built[1].closed != 1 || syncer.reader != built[0] {
 		t.Fatal("the wizard's read replaced the sync's client or was not closed")
 	}
 
@@ -823,7 +824,7 @@ func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
 	if _, err := syncer.Preview(t.Context(), trial); err != nil {
 		t.Fatal(err)
 	}
-	if len(built) != 3 || built[2].closed != 1 || syncer.controller != built[0] || built[0].closed != 0 {
+	if len(built) != 3 || built[2].closed != 1 || syncer.reader != built[0] || built[0].closed != 0 {
 		t.Fatal("a preview of unsaved settings replaced the sync's client")
 	}
 	if _, err := syncer.Preview(t.Context(), settings); err != nil {
@@ -841,7 +842,7 @@ func TestUniFiSyncReusesTheControllerClient(t *testing.T) {
 
 	built[3].err = errors.New("controller unreachable")
 	sync()
-	if built[3].closed != 1 || syncer.controller != nil {
+	if built[3].closed != 1 || syncer.reader != nil {
 		t.Fatal("a failed run kept its client")
 	}
 	sync()

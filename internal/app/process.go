@@ -74,6 +74,7 @@ type process struct {
 	tsigSecrets            *tsig.Store
 	alertSecrets           *alerts.SecretStore
 	unifiCredentials       *unifiCredentialStore
+	opnsenseCredentials    *opnsenseCredentialStore
 	abuseCHKey             *abuseCHKeyStore
 	oidcSecrets            *oidcSecretStore
 	dnsProviderCredentials *dnsprovider.Store
@@ -99,6 +100,7 @@ type process struct {
 	stateReplicator  *clusterStateReplicator
 	scheduledBackups *scheduledBackupService
 	unifiSync        *unifiSyncer
+	opnsenseSync     *opnsenseSyncer
 	dhcp             *dhcpService
 	dynamicDNS       *dynamicdns.Manager
 	updateManager    *update.Manager
@@ -524,12 +526,14 @@ func (process *process) startZoneWorkers() {
 // carries state between members, and refuses dynamic updates on a replica.
 func (process *process) openCluster() error {
 	process.unifiCredentials = newUniFiCredentialStore(process.secretVault)
+	process.opnsenseCredentials = newOPNsenseCredentialStore(process.secretVault)
 	process.abuseCHKey = newAbuseCHKeyStore(process.secretVault)
 	process.oidcSecrets = newOIDCSecretStore(process.secretVault)
 	process.dnsProviderCredentials = dnsprovider.NewStore(process.secretVault)
 	process.stateReplicator = newClusterStateReplicator(process.configurationManager, process.zoneManager, process.database, process.tsigSecrets, process.unifiCredentials, process.oidcSecrets)
 	process.stateReplicator.setDNSProviderCredentials(process.dnsProviderCredentials)
 	process.stateReplicator.setAbuseCHKey(process.abuseCHKey)
+	process.stateReplicator.setOPNsenseCredentials(process.opnsenseCredentials)
 	process.stateReplicator.setInsightData(process.database)
 	process.stateReplicator.setDNSSECKeys(process.secretVault)
 	initial := process.initial
@@ -565,7 +569,7 @@ func (process *process) openCluster() error {
 
 func (process *process) insightsEnabled() bool { return process.current().Insights.Enabled }
 
-// startIntegrations starts UniFi sync, the Insights workers, dynamic DNS, and
+// startIntegrations starts UniFi and OPNsense sync, the Insights workers, dynamic DNS, and
 // the scheduled update check.
 func (process *process) startIntegrations() {
 	database := process.database
@@ -575,6 +579,11 @@ func (process *process) startIntegrations() {
 	process.unifiSync.notifier = process.handler
 	process.unifiSync.dhcpRole = process.dhcpRole
 	process.runWorker(func(context.Context) { process.unifiSync.Run(process.zoneRefreshContext) })
+	// OPNsense feeds no Insights yet, so it only publishes records.
+	process.opnsenseSync = newOPNsenseSyncer(process.configurationManager, process.zoneManager, process.opnsenseCredentials, process.leading, process.logger)
+	process.opnsenseSync.notifier = process.handler
+	process.opnsenseSync.dhcpRole = process.dhcpRole
+	process.runWorker(func(context.Context) { process.opnsenseSync.Run(process.zoneRefreshContext) })
 	process.runWorker(func(context.Context) {
 		runNeighborSampler(process.runtimeContext, process.insightsEnabled, neighbors.Read,
 			process.deviceAddresses.Record(database.RecordClientIdentities), process.logger)

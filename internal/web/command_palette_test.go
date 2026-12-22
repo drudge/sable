@@ -30,7 +30,7 @@ func TestCommandPaletteEntitiesRespectZoneGrantsAndIncludeIntegrations(t *testin
 	}}
 	configuration.UniFi.ControllerURL = "https://unifi.example.test"
 	configuration.UniFi.Site = "default"
-	configuration.UniFi.Networks = []config.UniFiNetwork{{ID: "network-1", Name: "Corporate LAN", Zone: "penree.net"}}
+	configuration.UniFi.Networks = []config.RouterNetwork{{ID: "network-1", Name: "Corporate LAN", Zone: "penree.net"}}
 	configuration.OIDC.Enabled = true
 	configuration.OIDC.DisplayName = "Vandelay SSO"
 	configuration.OIDC.Issuer = "https://login.example.test"

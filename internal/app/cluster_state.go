@@ -15,6 +15,7 @@ import (
 	"github.com/drudge/sable/internal/alerts"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dnsprovider"
+	"github.com/drudge/sable/internal/opnsense"
 	"github.com/drudge/sable/internal/store"
 	"github.com/drudge/sable/internal/tsig"
 	"github.com/drudge/sable/internal/unifi"
@@ -36,6 +37,13 @@ type authorizationStateStore interface {
 type unifiCredentialVault interface {
 	Get(context.Context) (unifi.Credentials, bool)
 	Replace(context.Context, unifi.Credentials) error
+}
+
+// opnsenseCredentialVault is the part of the OPNsense credential store
+// replication needs.
+type opnsenseCredentialVault interface {
+	Get(context.Context) (opnsense.Credentials, bool)
+	Replace(context.Context, opnsense.Credentials) error
 }
 
 // abuseCHKeyVault is the part of the abuse.ch Auth-Key store replication
@@ -80,6 +88,7 @@ type clusterStateReplicator struct {
 	unifiCredentials       unifiCredentialVault
 	oidcSecret             oidcSecretVault
 	abuseCHKey             abuseCHKeyVault
+	opnsenseCredentials    opnsenseCredentialVault
 	dnsProviderCredentials dnsProviderCredentialVault
 	alertSecrets           *alerts.SecretStore
 	pushKeys               pushKeyVault
@@ -112,6 +121,11 @@ type clusterRuntimeConfiguration struct {
 	// on disk is sealed with its vault key (cluster.Options.Sealer), so neither
 	// side keeps them in the clear.
 	UniFiCredentials unifi.Credentials `toml:"unifi_credentials"`
+	// OPNsense travels like UniFi, and its API key and secret ride beside it
+	// the same way. Both are left out until OPNsense is set up; a primary
+	// that predates them sends neither, which reads as not set up.
+	OPNsense            config.OPNsense      `toml:"opnsense,omitempty"`
+	OPNsenseCredentials opnsense.Credentials `toml:"opnsense_credentials,omitempty"`
 	// Dynamic DNS follows the writable primary. Every configured provider
 	// credential travels with the settings so a promoted replica can immediately
 	// resume all publishers. The singular field accepts snapshots from the
@@ -221,6 +235,12 @@ func (replicator *clusterStateReplicator) setDNSProviderCredentials(credentials 
 	replicator.dnsProviderCredentials = credentials
 }
 
+// setOPNsenseCredentials has the replicator carry the OPNsense API key and
+// secret.
+func (replicator *clusterStateReplicator) setOPNsenseCredentials(credentials opnsenseCredentialVault) {
+	replicator.opnsenseCredentials = credentials
+}
+
 // setAbuseCHKey has the replicator carry the abuse.ch Auth-Key and complete
 // keyed block-list URLs with it when it prepares a configuration.
 func (replicator *clusterStateReplicator) setAbuseCHKey(key abuseCHKeyVault) {
@@ -269,6 +289,7 @@ func (replicator *clusterStateReplicator) Capture(ctx context.Context) ([]byte, 
 		Blocking:         active.Blocking,
 		QueryLogEnabled:  active.QueryLog.Enabled,
 		UniFi:            active.UniFi,
+		OPNsense:         active.OPNsense,
 		DynamicDNS:       active.DynamicDNS,
 		OIDC:             replicatedOIDC(active.OIDC),
 		PasskeysDisabled: active.Security.PasskeysDisabled,
@@ -288,6 +309,11 @@ func (replicator *clusterStateReplicator) Capture(ctx context.Context) ([]byte, 
 	if replicator.unifiCredentials != nil {
 		if credentials, found := replicator.unifiCredentials.Get(ctx); found {
 			runtimeConfiguration.UniFiCredentials = credentials
+		}
+	}
+	if replicator.opnsenseCredentials != nil {
+		if credentials, found := replicator.opnsenseCredentials.Get(ctx); found {
+			runtimeConfiguration.OPNsenseCredentials = credentials
 		}
 	}
 	if replicator.oidcSecret != nil {
@@ -358,6 +384,9 @@ func (replicator *clusterStateReplicator) Apply(ctx context.Context, contents []
 		return err
 	}
 	if err := replicator.storeReplicatedUniFiCredentials(ctx, &runtimeConfiguration); err != nil {
+		return err
+	}
+	if err := replicator.storeReplicatedOPNsenseCredentials(ctx, &runtimeConfiguration); err != nil {
 		return err
 	}
 	if err := replicator.storeReplicatedDNSProviderCredentials(ctx, &runtimeConfiguration); err != nil {
@@ -529,6 +558,7 @@ func replicatedRuntimeConfiguration(source config.Config) clusterRuntimeConfigur
 		Blocking:         source.Blocking,
 		QueryLogEnabled:  source.QueryLog.Enabled,
 		UniFi:            source.UniFi,
+		OPNsense:         source.OPNsense,
 		DynamicDNS:       source.DynamicDNS,
 		OIDC:             replicatedOIDC(source.OIDC),
 		PasskeysDisabled: source.Security.PasskeysDisabled,
@@ -555,6 +585,7 @@ func applyReplicatedRuntimeConfiguration(candidate *config.Config, source cluste
 	candidate.Blocking = source.Blocking
 	candidate.QueryLog.Enabled = source.QueryLogEnabled
 	candidate.UniFi = source.UniFi
+	candidate.OPNsense = source.OPNsense
 	candidate.DynamicDNS = source.DynamicDNS
 	// The override stays put. It names this node, and the primary has no say in
 	// what hostname a browser reaches it at.
@@ -658,6 +689,26 @@ func (replicator *clusterStateReplicator) storeReplicatedUniFiCredentials(
 	}
 	if err := replicator.unifiCredentials.Replace(ctx, credentials); err != nil {
 		return fmt.Errorf("store replicated UniFi credentials: %w", err)
+	}
+	return nil
+}
+
+// storeReplicatedOPNsenseCredentials banks the API key and secret the primary
+// sent and strips them from the snapshot, like the UniFi credentials.
+func (replicator *clusterStateReplicator) storeReplicatedOPNsenseCredentials(
+	ctx context.Context,
+	runtimeConfiguration *clusterRuntimeConfiguration,
+) error {
+	credentials := runtimeConfiguration.OPNsenseCredentials
+	runtimeConfiguration.OPNsenseCredentials = opnsense.Credentials{}
+	if replicator.opnsenseCredentials == nil || !credentials.Configured() {
+		return nil
+	}
+	if stored, found := replicator.opnsenseCredentials.Get(ctx); found && stored == credentials {
+		return nil
+	}
+	if err := replicator.opnsenseCredentials.Replace(ctx, credentials); err != nil {
+		return fmt.Errorf("store replicated OPNsense credentials: %w", err)
 	}
 	return nil
 }
