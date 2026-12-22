@@ -311,6 +311,15 @@ func TestFrontmostNotificationKeepsItsFullCardHeight(t *testing.T) {
 	}
 }
 
+func TestNotificationMessagesKeepTheirLineBreaks(t *testing.T) {
+	t.Parallel()
+
+	stylesheet := manifest["app.css"].content
+	if !strings.Contains(stylesheet, ".notification-copy > p { margin: .4rem 0 0; color: var(--muted-foreground); font-size: .75rem; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }") {
+		t.Error("a notification that lists several problems runs them together on one line")
+	}
+}
+
 func TestSidebarHoverAndActiveBorders(t *testing.T) {
 	t.Parallel()
 

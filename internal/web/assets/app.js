@@ -5112,6 +5112,13 @@
 	  (error.closest(".toast-region") ?? error).scrollIntoView({block: "nearest", behavior: reduced ? "auto" : "smooth"});
 	};
 	document.addEventListener("htmx:after:swap", revealDialogError);
+	// A closed dialog forgets its refused save, so it opens again without the
+	// old error. Close doesn't bubble; capturing it here covers every dialog
+	// and every way one closes.
+	document.addEventListener("close", (event) => {
+	  if (!(event.target instanceof HTMLDialogElement)) return;
+	  event.target.querySelectorAll(".rule-set-notice, .dhcp-form-notice, .alert-destination-notice").forEach((notice) => notice.replaceChildren());
+	}, true);
 	const showQueryDetail = (row) => {
 	  const dialog = document.getElementById("query-detail-dialog");
 	  if (!row || !dialog) return;
