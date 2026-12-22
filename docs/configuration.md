@@ -166,7 +166,9 @@ background, validated, so a retry is answered from it. A retry that arrives
 while the lookup runs waits its own `timeout` on it. When no client is still
 waiting as it finishes, the lookup caches its answer itself, so the next retry
 is a cache hit. The client that gave up gets SERVFAIL, but that failure isn't
-cached, so it can't hide the answer from the retry. Files written before 1.5.1
+cached, so it can't hide the answer from the retry. A lookup that fails with no
+client waiting caches its failure instead, so retries back off rather than
+walk the same dead servers again. Files written before 1.5.1
 saved the old 2-second default, so raise it by hand in recursive mode.
 
 When a referral gives no addresses for its name servers, as with Route 53 and
@@ -179,6 +181,16 @@ gets the full `retries`. A server that times out is asked last for 10 seconds,
 and that doubles each time it fails again, up to 15 minutes. Some name servers
 never answer from a given network, often only over IPv6, and this keeps one
 from costing every lookup its wait.
+
+A question that fails again soon after its last failure is held longer each
+time: the cached SERVFAIL starts at `cache_failure_ttl` and doubles, up to five
+minutes (RFC 9520). An answer ends the streak, and so does a quiet spell as long
+as the last hold.
+
+Some authorities, often load balancers, answer a type they don't serve with an
+empty NOERROR and no SOA, which is neither an answer nor a referral. Sable
+asks the zone's other servers first, and if they all say the same it treats
+the reply as NODATA rather than failing the lookup.
 
 Names reserved for local networks never go to the internet in recursive mode.
 These are `home.arpa`, `service.arpa`, `resolver.arpa`, `local`, `localhost`,
