@@ -8,6 +8,41 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.5] - 2026-12-22
+
+This beta adds OPNsense as a source of device names, alongside UniFi.
+
+### Upgrading from 1.11.0-beta.4
+
+- **Upgrade every cluster node before setting up OPNsense.** Older nodes
+  reject the new `[opnsense]` section in `sable.toml`.
+
+### Name your devices from OPNsense
+
+- **Sable can publish DNS names for devices on an OPNsense firewall.** Open
+  **Integrations → OPNsense Host Sync**, paste an API key and secret, pick the
+  interfaces, and map each one to a zone. Static DHCP mappings and active
+  leases from Dnsmasq or Kea become A, AAAA and PTR records, kept up to date
+  like UniFi's.
+- **Insights names devices the firewall knows.** Your own names come first,
+  then UniFi's, then OPNsense's. You can turn on OPNsense just for Insights
+  without publishing any records.
+- **UniFi and OPNsense don't fight over a name.** Whichever published a name
+  first keeps it, and the other lists it as skipped. See the
+  [OPNsense guide](https://github.com/drudge/sable/blob/main/docs/guides/opnsense.md).
+- **No API key? Point a Forwarder zone at OPNsense instead.** The
+  [reverse DNS guide](https://github.com/drudge/sable/blob/main/docs/guides/reverse-dns.md)
+  now shows how to name clients from another router's DNS.
+
+### Fixes
+
+- A refused save that named several problems ran them together; each now
+  starts on its own line.
+- Closing and reopening a dialog showed the last refused save's error again.
+- A DHCP range written as an IPv4-mapped address, such as
+  `::ffff:192.0.2.100`, was refused. On a cluster, editing such a range could
+  also split it again.
+
 ## [1.11.0-beta.4] - 2026-12-21
 
 This beta lets a rule set keep search engines and YouTube in their
