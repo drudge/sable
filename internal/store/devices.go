@@ -75,6 +75,27 @@ func (span *sightingSpan) include(moment time.Time) {
 
 type clientDomainKey struct{ client, name string }
 
+// localOnlyDomains are the special-use names that never leave the network:
+// mDNS, names that can't exist, and names reserved for private use. A device
+// asking for one isn't talking to a new place, so these stay out of the
+// domains each client is remembered for. Without this, Insights reported
+// devices "talking to new places" for _airplay._tcp.local and the like.
+var localOnlyDomains = []string{
+	"local", "invalid", "localhost", "test", "alt", "onion", "internal",
+	"home.arpa", "resolver.arpa", "service.arpa",
+}
+
+// localOnlyName reports whether name, already lowercased with no trailing
+// dot, is one of localOnlyDomains or a name under one.
+func localOnlyName(name string) bool {
+	for _, domain := range localOnlyDomains {
+		if name == domain || (len(name) > len(domain) && name[len(name)-len(domain)-1] == '.' && name[len(name)-len(domain):] == domain) {
+			return true
+		}
+	}
+	return false
+}
+
 // writeClientSightings extends the first- and last-seen spans of every client
 // and client-domain pair in a batch. It runs in the query log writer's
 // transaction, never on the DNS request path.
@@ -94,7 +115,11 @@ func (store *Store) writeClientSightings(ctx context.Context, transaction *sql.T
 			clients[client] = &sightingSpan{}
 		}
 		clients[client].include(moment)
-		key := clientDomainKey{client: client, name: queryLogDomainKey(event.Name)}
+		name := queryLogDomainKey(event.Name)
+		if localOnlyName(name) {
+			continue
+		}
+		key := clientDomainKey{client: client, name: name}
 		if pairs[key] == nil {
 			pairs[key] = &sightingSpan{}
 		}

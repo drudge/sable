@@ -39,7 +39,7 @@ The machine Sable runs on is marked **This server**, and the rest of its cluster
 
 ![Insights Devices tab listing devices with their type and traffic](../assets/screenshots/insights-devices.png "Each device shows its name, hardware and IP address, and what Sable thinks it is.")
 
-Open a device to see its maker, apps, busiest domains, and first-time domains.
+Open a device to see its maker, apps, busiest domains, and first-time domains. Names that never leave your network, such as `.local` (Bonjour and AirPlay), `.home.arpa`, `.internal`, and `.invalid`, don't count as first-time domains, and neither do they count toward **Talking to new places**.
 
 When Sable is the [DHCP server](../configuration.md#dhcp-server), a device with a lease shows it under **DHCP Lease**: the address, its scope, and when the lease ends. **Reserve Address** keeps that address for the device's hardware address from then on, the same as **Reserve** on the DHCP page, and the lease's name comes with it. It needs `dhcp.write`; without `dhcp.read` the section isn't shown.
 

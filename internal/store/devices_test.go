@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -311,5 +312,44 @@ func TestClientLastLookups(t *testing.T) {
 	}
 	if len(last) != 2 || !last["10.0.0.5"].Equal(now.Add(-10*time.Minute)) || !last["fd00::5"].Equal(now.Add(-30*time.Minute)) {
 		t.Fatalf("last lookups = %v, want both recent addresses at their latest query", last)
+	}
+}
+
+// Names that never leave the network, like the mDNS service names every
+// Apple device asks for, aren't new places. Insights counted them, so a
+// laptop that met one AirPlay speaker showed up as talking to new places.
+func TestClientNewDomainsLeaveOutLocalOnlyNames(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Second)
+	day := 24 * time.Hour
+	events := []querylog.Event{
+		blockingEvent(now.Add(-3*day), "10.0.0.5", "mail.example.com.", querylog.SourceUpstream),
+		blockingEvent(now.Add(-2*time.Hour), "10.0.0.5", "_airplay._tcp.local.", querylog.SourceLocal),
+		blockingEvent(now.Add(-2*time.Hour), "10.0.0.5", "LOCAL.", querylog.SourceLocal),
+		blockingEvent(now.Add(-2*time.Hour), "10.0.0.5", "wpad.invalid.", querylog.SourceLocal),
+		blockingEvent(now.Add(-2*time.Hour), "10.0.0.5", "printer.home.arpa.", querylog.SourceLocal),
+		blockingEvent(now.Add(-2*time.Hour), "10.0.0.5", "router.internal.", querylog.SourceLocal),
+		// Only the special-use names themselves: a domain that merely ends in
+		// the same letters is a real place.
+		blockingEvent(now.Add(-time.Hour), "10.0.0.5", "glocal.", querylog.SourceUpstream),
+		blockingEvent(now.Add(-time.Hour), "10.0.0.5", "news.local.example.com.", querylog.SourceUpstream),
+	}
+	opened := openQueryLogStore(t, events)
+	ctx := context.Background()
+	count, err := opened.ClientNewDomainCount(ctx, []string{"10.0.0.5"}, now.Add(-day), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domains, err := opened.ClientNewDomains(ctx, []string{"10.0.0.5"}, now.Add(-day), now, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		names = append(names, domain.Name)
+	}
+	slices.Sort(names)
+	if count != 2 || !slices.Equal(names, []string{"glocal", "news.local.example.com"}) {
+		t.Fatalf("new domains = %d %v, want only glocal and news.local.example.com", count, names)
 	}
 }
