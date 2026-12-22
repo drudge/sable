@@ -67,6 +67,29 @@ const {chromium} = playwright;
     });
     assert.deepEqual(covered, [], 'the refused save error covers no dialog button');
     console.log('PASS a refused Edit Scope save scrolls its error into view on a phone');
+
+    // However the dialog closes, it opens again without the old error.
+    const closes = {
+      Cancel: () => dialog.locator('.dialog-footer [data-dialog-close]').click(),
+      Escape: () => page.keyboard.press('Escape'),
+    };
+    for (const [name, close] of Object.entries(closes)) {
+      if (!await dialog.isVisible()) {
+        await page.getByRole('button', {name: /^Edit scope /}).first().click();
+        await dialog.waitFor();
+        await dialog.locator('.dialog-footer button[type="submit"]').click();
+      }
+      await notice.waitFor();
+      await close();
+      await dialog.waitFor({state: 'hidden'});
+      await page.getByRole('button', {name: /^Edit scope /}).first().click();
+      await dialog.waitFor();
+      assert.equal(await notice.count(), 0, `the old error is gone after ${name} and reopening`);
+      assert.equal(await dialog.locator('.dhcp-form-notice').isVisible(), false, `the empty notice takes no room after ${name}`);
+      await dialog.locator('.dialog-footer [data-dialog-close]').click();
+      await dialog.waitFor({state: 'hidden'});
+    }
+    console.log('PASS a reopened dialog starts without its old error');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
