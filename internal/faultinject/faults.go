@@ -2,7 +2,6 @@ package faultinject
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"time"
 )
@@ -39,19 +38,4 @@ func WriteControlFile(path string, faults Faults) error {
 		return err
 	}
 	return os.Rename(temporary, path)
-}
-
-func decodeControlFile(contents []byte) (Faults, error) {
-	var file controlFile
-	if err := json.Unmarshal(contents, &file); err != nil {
-		return Faults{}, fmt.Errorf("parse fault control file: %w", err)
-	}
-	faults := Faults{DiskFull: file.DiskFull, Unreachable: file.Unreachable}
-	if file.ClockOffset != "" {
-		var err error
-		if faults.ClockOffset, err = time.ParseDuration(file.ClockOffset); err != nil {
-			return Faults{}, fmt.Errorf("parse clock_offset: %w", err)
-		}
-	}
-	return faults, nil
 }

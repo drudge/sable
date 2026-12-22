@@ -319,18 +319,6 @@ func (store *Store) lockTierFloor(ctx context.Context, transaction *sql.Tx, key 
 	return parseMetaMoment(key, raw)
 }
 
-// metaMoment reads a time kept in sable_metadata, the zero time when unset.
-func (store *Store) metaMoment(ctx context.Context, executor metadataExecutor, key string) (time.Time, error) {
-	raw, found, err := store.getMeta(ctx, executor, key)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("read %s: %w", key, err)
-	}
-	if !found {
-		return time.Time{}, nil
-	}
-	return parseMetaMoment(key, raw)
-}
-
 func parseMetaMoment(key, raw string) (time.Time, error) {
 	if raw == "" {
 		return time.Time{}, nil

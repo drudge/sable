@@ -41,7 +41,7 @@ func (server *Server) hideInsightFinding(writer http.ResponseWriter, request *ht
 	}
 	now := time.Now()
 	feedback := insights.Feedback{FindingID: id, Label: label, CreatedBy: server.consoleView(request).Username, CreatedAt: now}
-	summary := "hid finding " + id
+	var summary string
 	switch request.FormValue("action") {
 	case "dismiss":
 		feedback.Action, feedback.Until = insights.FeedbackSnooze, now.Add(dismissFor)

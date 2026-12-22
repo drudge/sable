@@ -3,7 +3,9 @@
 package faultinject
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -71,4 +73,21 @@ func CheckWrite(what string) error {
 		return nil
 	}
 	return diskFullError(what)
+}
+
+// decodeControlFile lives here rather than beside WriteControlFile because
+// only a faultinject build reads the file.
+func decodeControlFile(contents []byte) (Faults, error) {
+	var file controlFile
+	if err := json.Unmarshal(contents, &file); err != nil {
+		return Faults{}, fmt.Errorf("parse fault control file: %w", err)
+	}
+	faults := Faults{DiskFull: file.DiskFull, Unreachable: file.Unreachable}
+	if file.ClockOffset != "" {
+		var err error
+		if faults.ClockOffset, err = time.ParseDuration(file.ClockOffset); err != nil {
+			return Faults{}, fmt.Errorf("parse clock_offset: %w", err)
+		}
+	}
+	return faults, nil
 }

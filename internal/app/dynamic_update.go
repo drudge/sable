@@ -378,9 +378,9 @@ func applyUpdateOperation(zone *zonemodel.Zone, update dns.RR, now time.Time) (b
 			}
 		}
 		if header.Rrtype == dns.TypeCNAME {
-			changed = deleteConfiguredRecords(zone, func(record zonemodel.Record, rr dns.RR) bool {
+			deleteConfiguredRecords(zone, func(record zonemodel.Record, rr dns.RR) bool {
 				return strings.ToUpper(strings.TrimSpace(record.Type)) == "CNAME" && strings.EqualFold(rr.Header().Name, header.Name)
-			}) || changed
+			})
 		}
 		zone.Records = append(zone.Records, candidate)
 		return true, nil

@@ -53,8 +53,7 @@ func TestCheckRedirectStripsSecretsOnTheWayToAnotherHost(t *testing.T) {
 // some of them move between API versions.
 func TestCheckRedirectKeepsHeadersOnTheSameHost(t *testing.T) {
 	var key, referer string
-	var server *httptest.Server
-	server = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/old" {
 			http.Redirect(writer, request, "/new", http.StatusFound)
 			return
