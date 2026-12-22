@@ -8,6 +8,58 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.4] - 2026-12-21
+
+This beta lets a rule set keep search engines and YouTube in their
+family-friendly modes instead of blocking them outright.
+
+### Upgrading from 1.11.0-beta.3
+
+- **Upgrade every cluster node before using `restricted_apps` or a zero stale
+  wait.** Older nodes reject the new `restricted_apps` key and a
+  `cache_stale_max_wait` of `0` in `sable.toml`.
+- **Serve-stale is now on unless you turned it off.** If your config doesn't
+  set `serve_stale`, expired answers are now served while Sable refreshes
+  them. Set `serve_stale = false` to keep the old behavior.
+- **The `users.write` permission no longer reaches past its holder's own
+  access.** Someone with `users.write` but not full administrator access can
+  no longer grant permissions they don't have, join or create administrators,
+  or reset an administrator's password. Administrators see no change.
+
+### SafeSearch and YouTube Restricted Mode per rule set
+
+- **A rule set can restrict an app instead of blocking it.** In a rule set's
+  **Apps** list (formerly **Blocked Apps**), Google, Bing and DuckDuckGo can
+  be set to **SafeSearch** and YouTube to **Restricted Mode**. Each row says
+  **Blocked** or its restricted mode, with a menu to switch where an app has
+  both. Google Search can only be restricted, since blocking it would take
+  Gmail and Drive with it.
+- **The query log and Check Domain show what happened.** A rewritten lookup
+  reads **Restricted by rule set**, with the rule set and the mode. See the
+  [blocking guide](https://github.com/drudge/sable/blob/main/docs/guides/blocking.md).
+
+### Faster answers from the cache
+
+- **Expired answers are served at once while Sable refreshes them.** Serve-
+  stale is now on by default, so a name whose TTL just ran out no longer
+  waits on a full lookup, and an upstream outage no longer turns every expired
+  name into a failure. (RFC 8767)
+- **Set Max Wait to 0 for optimistic answers.** Under **Settings > Cache**,
+  a **Max Wait (ms)** of `0` answers every expired entry immediately and
+  refreshes it in the background.
+
+### Fixes
+
+- UniFi devices whose Wi-Fi naps no longer drop out of DNS for a few
+  minutes. Their names now stay for 30 minutes after the controller last
+  listed them, unless another device takes the address.
+- Some names that answered with an empty reply failed instead of returning
+  no records. (RFC 2308)
+- A name that keeps failing is retried less often, up to every five minutes,
+  instead of every ten seconds. (RFC 9520)
+- Insights no longer counts local-only names such as `.local` and `.invalid`
+  as new places a device talks to.
+
 ## [1.11.0-beta.3] - 2026-12-19
 
 ### Save errors stay in view on phones
