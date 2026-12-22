@@ -19,40 +19,40 @@ const (
 	YouTubeRestrictedServer = "restrict.youtube.com"
 )
 
-var safeSearchHosts = map[string]string{
-	"bing.com": bingSafeSearch, "www.bing.com": bingSafeSearch,
-	"duckduckgo.com": duckDuckGoSafeSearch, "www.duckduckgo.com": duckDuckGoSafeSearch,
-	"start.duckduckgo.com": duckDuckGoSafeSearch,
-}
+// restriction names the app a host belongs to and the restricted server it
+// is pointed at.
+type restriction struct{ app, target string }
 
-// youTubeHosts are the names Google lists for Restricted Mode by DNS: the
-// web, mobile web, the apps' API, and embedded players.
-var youTubeHosts = map[string]struct{}{
-	"www.youtube.com": {}, "m.youtube.com": {}, "youtubei.googleapis.com": {},
-	"youtube.googleapis.com": {}, "www.youtube-nocookie.com": {},
+// restrictedHosts are the names each provider lists for enforcing its
+// restricted mode by DNS. For YouTube that is the web, mobile web, the apps'
+// API, and embedded players. Google Search's country domains are matched by
+// googleSearchHost instead.
+var restrictedHosts = map[string]restriction{
+	"bing.com": {"bing", bingSafeSearch}, "www.bing.com": {"bing", bingSafeSearch},
+	"duckduckgo.com": {"duckduckgo", duckDuckGoSafeSearch}, "www.duckduckgo.com": {"duckduckgo", duckDuckGoSafeSearch},
+	"start.duckduckgo.com":     {"duckduckgo", duckDuckGoSafeSearch},
+	"www.youtube.com":          {"youtube", YouTubeRestrictedServer},
+	"m.youtube.com":            {"youtube", YouTubeRestrictedServer},
+	"youtubei.googleapis.com":  {"youtube", YouTubeRestrictedServer},
+	"youtube.googleapis.com":   {"youtube", YouTubeRestrictedServer},
+	"www.youtube-nocookie.com": {"youtube", YouTubeRestrictedServer},
 }
 
 // restrictedTarget returns the restricted server name should be pointed at
 // for the set's clients, or "".
 func (set *ruleSet) restrictedTarget(name string) string {
-	if set == nil || (!set.safeSearch && !set.youTubeRestricted) {
+	if set == nil || len(set.restricted) == 0 {
 		return ""
 	}
 	name = normalizeName(name)
-	if set.youTubeRestricted {
-		if _, found := youTubeHosts[name]; found {
-			return YouTubeRestrictedServer
-		}
+	match, found := restrictedHosts[name]
+	if !found && googleSearchHost(name) {
+		match, found = restriction{"google-search", googleSafeSearch}, true
 	}
-	if set.safeSearch {
-		if target, found := safeSearchHosts[name]; found {
-			return target
-		}
-		if googleSearchHost(name) {
-			return googleSafeSearch
-		}
+	if _, on := set.restricted[match.app]; !found || !on {
+		return ""
 	}
-	return ""
+	return match.target
 }
 
 // googleSearchHost reports whether name is Google Search in one of its

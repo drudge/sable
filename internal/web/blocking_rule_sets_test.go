@@ -344,7 +344,7 @@ func TestRuleSetPanelBlocksApps(t *testing.T) {
 	kids := func() config.RuleSet { return configuration.Current().Config.Blocking.RuleSets[0] }
 
 	panel := serveRuleSetRequest(server, http.MethodGet, "/ui/blocking/rule-set?name=Kids", nil).Body.String()
-	if !strings.Contains(panel, "No blocked apps.") || !strings.Contains(panel, `hx-get="/ui/blocking/rule-sets/apps?name=Kids"`) {
+	if !strings.Contains(panel, "No blocked or restricted apps.") || !strings.Contains(panel, `hx-get="/ui/blocking/rule-sets/apps?name=Kids"`) {
 		t.Fatalf("panel has no way to choose apps:\n%s", panel)
 	}
 	// The picker offers the categories people block, not device platforms.
@@ -425,28 +425,45 @@ func TestQueryLogBlocksAndAllowsForTheRuleSet(t *testing.T) {
 	}
 }
 
-func TestRuleSetPanelTurnsOnSafeSearchAndRestrictedMode(t *testing.T) {
+// Picking apps puts search engines on SafeSearch and blocks the rest; a
+// row's menu moves YouTube to Restricted Mode and back, Google Search can't
+// be blocked outright, and removing a restricted app stops restricting it.
+func TestRuleSetPanelRestrictsApps(t *testing.T) {
 	t.Parallel()
 	server, configuration := newRuleSetTestServer(t)
 	kids := func() config.RuleSet { return configuration.Current().Config.Blocking.RuleSets[0] }
-	panel := serveRuleSetRequest(server, http.MethodGet, "/ui/blocking/rule-set?name=Kids", nil).Body.String()
-	if !strings.Contains(panel, `id="rule-set-restrictions-title"`) || strings.Contains(panel, `name="safe_search" value="on" checked`) {
-		t.Fatalf("panel has no Restrictions with both switches off:\n%s", panel)
+	picker := serveRuleSetRequest(server, http.MethodGet, "/ui/blocking/rule-sets/apps?name=Kids", nil).Body.String()
+	if !strings.Contains(picker, `value="google-search"`) || !strings.Contains(picker, `value="bing"`) || strings.Contains(picker, `value="kagi"`) {
+		t.Fatalf("picker doesn't offer exactly the search engines Sable can restrict:\n%s", picker)
 	}
-	saved := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/restrictions", url.Values{"name": {"Kids"}, "safe_search": {"on"}})
-	if saved.Code != http.StatusOK || !kids().SafeSearch || kids().YouTubeRestricted ||
-		!strings.Contains(saved.Body.String(), "SafeSearch is on for Kids devices") ||
-		!strings.Contains(saved.Body.String(), `name="safe_search" value="on" checked`) {
-		t.Fatalf("SafeSearch on = %d %+v\n%s", saved.Code, kids(), saved.Body.String())
+	saved := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/apps", url.Values{"name": {"Kids"}, "app": {"google-search", "youtube", "tiktok"}})
+	if saved.Code != http.StatusOK || !slices.Equal(kids().Apps, []string{"tiktok", "youtube"}) || !slices.Equal(kids().RestrictedApps, []string{"google-search"}) {
+		t.Fatalf("picked = %d %+v\n%s", saved.Code, kids(), saved.Body.String())
 	}
-	both := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/restrictions", url.Values{"name": {"Kids"}, "safe_search": {"on"}, "youtube_restricted": {"on"}})
-	if !kids().SafeSearch || !kids().YouTubeRestricted || !strings.Contains(both.Body.String(), "SafeSearch and YouTube Restricted Mode are on") {
-		t.Fatalf("both on = %+v", kids())
+	if body := saved.Body.String(); !strings.Contains(body, `id="rule-set-apps-title">Apps<`) || !strings.Contains(body, "SafeSearch") {
+		t.Fatalf("panel doesn't show the Apps list with Google on SafeSearch:\n%s", body)
 	}
-	// The switches send nothing when they're turned off.
-	off := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/restrictions", url.Values{"name": {"Kids"}})
-	if kids().SafeSearch || kids().YouTubeRestricted || !strings.Contains(off.Body.String(), "Restrictions are off for Kids devices") {
-		t.Fatalf("both off = %+v", kids())
+	restricted := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/apps/state", url.Values{"name": {"Kids"}, "app": {"youtube"}, "state": {"restricted"}})
+	if !slices.Equal(kids().Apps, []string{"tiktok"}) || !slices.Equal(kids().RestrictedApps, []string{"google-search", "youtube"}) ||
+		!strings.Contains(restricted.Body.String(), "Kids uses Restricted for YouTube") {
+		t.Fatalf("restrict YouTube = %+v\n%s", kids(), restricted.Body.String())
+	}
+	// Repicking keeps YouTube restricted rather than blocking it again.
+	serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/apps", url.Values{"name": {"Kids"}, "app": {"google-search", "youtube", "tiktok"}})
+	if !slices.Equal(kids().RestrictedApps, []string{"google-search", "youtube"}) {
+		t.Fatalf("repicked = %+v", kids())
+	}
+	if refused := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/apps/state", url.Values{"name": {"Kids"}, "app": {"google-search"}, "state": {"blocked"}}); !slices.Contains(kids().RestrictedApps, "google-search") ||
+		!strings.Contains(refused.Body.String(), "Google can&#39;t be blocked") {
+		t.Fatalf("blocking Google Search = %+v\n%s", kids(), refused.Body.String())
+	}
+	serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/apps/state", url.Values{"name": {"Kids"}, "app": {"youtube"}, "state": {"blocked"}})
+	if !slices.Equal(kids().Apps, []string{"tiktok", "youtube"}) || slices.Contains(kids().RestrictedApps, "youtube") {
+		t.Fatalf("block YouTube again = %+v", kids())
+	}
+	removed := serveRuleSetRequest(server, http.MethodPost, "/ui/blocking/rule-sets/apps/delete", url.Values{"name": {"Kids"}, "app": {"google-search"}})
+	if len(kids().RestrictedApps) != 0 || !strings.Contains(removed.Body.String(), "Kids no longer restricts Google") {
+		t.Fatalf("remove Google = %+v\n%s", kids(), removed.Body.String())
 	}
 }
 

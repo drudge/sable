@@ -911,8 +911,7 @@ name = "Kids"
 lists = ["OISD Big", "filters"]
 apps = ["tiktok"]
 domains = ["coolmathgames.com"]
-safe_search = true
-youtube_restricted = true
+restricted_apps = ["google-search", "youtube"]
 
 [[blocking.rule_sets]]
 name = "Work"
@@ -964,17 +963,20 @@ the console, open a rule set and use **Choose Apps** to pick them from a grid;
 the IDs are in [`internal/insights/services/catalog.go`](../internal/insights/services/catalog.go).
 An unknown ID fails validation.
 
-`safe_search = true` points Google, Bing, and DuckDuckGo at their SafeSearch
-servers for the rule set's devices, so explicit results stay hidden whatever
-each browser is set to. `youtube_restricted = true` does the same for
-YouTube's Restricted Mode, in the app and on the web. Sable answers those
-names with a CNAME to the provider's restricted server (`forcesafesearch.google.com`,
-`strict.bing.com`, `safe.duckduckgo.com`, or `restrict.youtube.com`) and that
-server's addresses, which is how each provider documents enforcing it for a
-network. Other devices get the usual answer. A rule set's own blocked domain
-still wins, so a set that blocks YouTube keeps blocking it. Neither applies
-while the rule set's blocking is off or blocking is paused. A browser using its
-own encrypted DNS goes around Sable, and these with it.
+`restricted_apps` lets the rule set's devices use an app only in its
+restricted mode instead of blocking it: SafeSearch for `google-search`, `bing`,
+and `duckduckgo`, and Restricted Mode for `youtube`, in the app and on the web.
+Sable answers those apps' names with a CNAME to the provider's restricted server
+(`forcesafesearch.google.com`, `strict.bing.com`, `safe.duckduckgo.com`, or
+`restrict.youtube.com`) and that server's addresses, which is how each provider
+documents enforcing it for a network. Other devices get the usual answer. An
+app is in `apps` or `restricted_apps`, not both, and `google-search` can only be
+restricted, since blocking `google.com` would take Gmail and Drive with it. A
+rule set's own blocked domain still wins. Restrictions don't apply while the
+rule set's blocking is off or blocking is paused. A browser using its own
+encrypted DNS goes around Sable, and these with it. In the console, picked
+search engines start on SafeSearch, and an app's row has a menu to switch
+between Blocked and its restricted mode.
 
 A rule set with `off = true` turns blocking off for its devices: no block list
 or blocked domain applies to them. It keeps its `lists` and domains for when

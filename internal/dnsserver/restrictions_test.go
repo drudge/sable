@@ -29,16 +29,16 @@ func restrictionsTestConfig() RuntimeConfig {
 	configuration := testRuntimeConfig()
 	configuration.Blocking = true
 	configuration.RuleSets = []RuleSetPolicy{
-		{Name: "Kids", SafeSearch: true, YouTubeRestricted: true, Clients: []string{"192.0.2.0/24"}},
-		{Name: "Teens", SafeSearch: true, Domains: []string{"www.bing.com"}, Clients: []string{"198.51.100.0/24"}},
-		{Name: "Guests", Off: true, SafeSearch: true, Clients: []string{"203.0.113.0/24"}},
+		{Name: "Kids", RestrictedApps: []string{"bing", "duckduckgo", "google-search", "youtube"}, Clients: []string{"192.0.2.0/24"}},
+		{Name: "Teens", RestrictedApps: []string{"bing", "google-search"}, Domains: []string{"www.bing.com"}, Clients: []string{"198.51.100.0/24"}},
+		{Name: "Guests", Off: true, RestrictedApps: []string{"google-search"}, Clients: []string{"203.0.113.0/24"}},
 	}
 	return configuration
 }
 
-// SafeSearch and Restricted Mode follow the rule set: Kids get both, Teens
-// get SafeSearch only and their own block on Bing still wins, a set with
-// blocking off gets neither, and nobody else is touched.
+// Restrictions follow the rule set's restricted apps: Kids restrict all
+// four, Teens only Google and Bing, where their own block on Bing still
+// wins, a set with blocking off gets none, and nobody else is touched.
 func TestRuleSetRestrictionsPointNamesAtRestrictedServers(t *testing.T) {
 	t.Parallel()
 	runtime, err := Compile(restrictionsTestConfig())
@@ -58,6 +58,7 @@ func TestRuleSetRestrictionsPointNamesAtRestrictedServers(t *testing.T) {
 		{"192.0.2.4", "mail.google.com", querylog.PolicyNoMatch, ""},
 		{"198.51.100.4", "www.google.com", querylog.PolicyRestricted, googleSafeSearch},
 		{"198.51.100.4", "www.youtube.com", querylog.PolicyNoMatch, ""},
+		{"198.51.100.4", "duckduckgo.com", querylog.PolicyNoMatch, ""},
 		{"198.51.100.4", "www.bing.com", querylog.PolicyBlocked, "www.bing.com"},
 		{"203.0.113.4", "www.google.com", querylog.PolicyClientBypass, ""},
 		{"10.0.0.1", "www.google.com", querylog.PolicyNoMatch, ""},

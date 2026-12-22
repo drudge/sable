@@ -44,7 +44,7 @@ Changing the blocking response type does not help. NXDOMAIN, zero-address, and c
 
 ## Keep searches and YouTube family-friendly
 
-Open a rule set on **Blocked → Rule Sets** and turn on **SafeSearch**, **YouTube Restricted Mode**, or both under **Restrictions**. SafeSearch hides explicit results on Google, Bing, and DuckDuckGo for the rule set's devices, whatever each browser is set to. Restricted Mode hides mature videos and comments in the YouTube app and on the web. Devices outside the rule set aren't affected, and the query log shows **Restricted by rule set** for each answer Sable changed. A browser that uses its own encrypted DNS goes around Sable, so turn that off on the devices you're restricting. The settings are in the [configuration reference](../configuration.md#rule-sets).
+Open a rule set on **Blocked → Rule Sets**, choose **Choose Apps** under **Apps**, and pick Google, Bing, DuckDuckGo, or YouTube. Search engines start on **SafeSearch**, which hides explicit results for the rule set's devices whatever each browser is set to. Every other app starts **Blocked**, so use the menu on YouTube's row to switch it to **Restricted**, which hides mature videos and comments in the YouTube app and on the web. Devices outside the rule set aren't affected, and the query log shows **Restricted by rule set** for each answer Sable changed. A browser that uses its own encrypted DNS goes around Sable, so turn that off on the devices you're restricting. The settings are in the [configuration reference](../configuration.md#rule-sets).
 
 ## Block at set times
 

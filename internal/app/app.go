@@ -489,8 +489,8 @@ func runtimeRuleSets(configuration config.Config) []dnsserver.RuleSetPolicy {
 		policy := dnsserver.RuleSetPolicy{
 			Name: set.Name, Off: set.Off, Lists: append(slices.Clone(set.Lists), blockcompiler.CustomSourceName),
 			Domains: append(slices.Clone(set.Domains), services.Suffixes(set.Apps)...), AllowedDomains: set.AllowedDomains,
-			SafeSearch: set.SafeSearch, YouTubeRestricted: set.YouTubeRestricted,
-			Schedules: runtimeSchedules(set.Schedules),
+			RestrictedApps: set.RestrictedApps,
+			Schedules:      runtimeSchedules(set.Schedules),
 		}
 		for _, client := range configuration.Clients {
 			if client.RuleSet == set.Name {

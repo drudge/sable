@@ -203,7 +203,7 @@ func ruleSetScheduleFormView(set config.RuleSet, original string, schedule confi
 		view.Days[index].Chosen = slices.Contains(schedule.Days, view.Days[index].Value)
 	}
 	if !set.Off {
-		view.Groups = ruleSetAppGroups(schedule.Apps)
+		view.Groups = ruleSetAppGroups(schedule.Apps, false)
 	}
 	return view
 }

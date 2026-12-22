@@ -69,31 +69,6 @@ func (server *Server) setRuleSetBlocking(writer http.ResponseWriter, request *ht
 	server.renderRuleSetChange(writer, request, name, message, err)
 }
 
-// setRuleSetRestrictions turns SafeSearch and YouTube's Restricted Mode on
-// or off for a rule set's devices.
-func (server *Server) setRuleSetRestrictions(writer http.ResponseWriter, request *http.Request) {
-	name := request.FormValue("name")
-	safeSearch, youTube := request.FormValue("safe_search") == "on", request.FormValue("youtube_restricted") == "on"
-	message := restrictionsMessage(name, safeSearch, youTube)
-	err := server.ruleSetService().Change(request.Context(), requestActor(request, ""), name, func(set *config.RuleSet) {
-		set.SafeSearch, set.YouTubeRestricted = safeSearch, youTube
-	}, message)
-	server.renderRuleSetChange(writer, request, name, message, err)
-}
-
-func restrictionsMessage(name string, safeSearch, youTube bool) string {
-	switch {
-	case safeSearch && youTube:
-		return "SafeSearch and YouTube Restricted Mode are on for " + name + " devices"
-	case safeSearch:
-		return "SafeSearch is on for " + name + " devices"
-	case youTube:
-		return "YouTube Restricted Mode is on for " + name + " devices"
-	default:
-		return "Restrictions are off for " + name + " devices"
-	}
-}
-
 // setRuleSetLists replaces the block lists a rule set uses with the ones
 // checked in its panel.
 func (server *Server) setRuleSetLists(writer http.ResponseWriter, request *http.Request) {
@@ -211,7 +186,6 @@ func clientEntryKind(client config.Client) string {
 func ruleSetView(set config.RuleSet) pages.RuleSetView {
 	view := pages.RuleSetView{
 		Name: set.Name, Off: set.Off, Lists: slices.Clone(set.Lists),
-		SafeSearch: set.SafeSearch, YouTubeRestricted: set.YouTubeRestricted,
 		Domains: slices.Clone(set.Domains), AllowedDomains: slices.Clone(set.AllowedDomains),
 	}
 	for _, id := range set.Apps {
@@ -219,12 +193,23 @@ func ruleSetView(set config.RuleSet) pages.RuleSetView {
 			view.Apps = append(view.Apps, ruleSetApp(service))
 		}
 	}
+	for _, id := range set.RestrictedApps {
+		if service, found := services.Find(id); found {
+			app := ruleSetApp(service)
+			app.Restricted = app.Restriction != ""
+			view.Apps = append(view.Apps, app)
+		}
+	}
 	slices.SortFunc(view.Apps, func(left, right pages.RuleSetApp) int { return strings.Compare(left.Name, right.Name) })
 	return view
 }
 
 func ruleSetApp(service services.Service) pages.RuleSetApp {
-	return pages.RuleSetApp{ID: service.ID, Name: service.Name, Category: service.Category}
+	app := pages.RuleSetApp{ID: service.ID, Name: service.Name, Category: service.Category}
+	if restriction, found := services.RestrictionFor(service.ID); found {
+		app.Restriction, app.RestrictOnly = restriction.Label, restriction.Only
+	}
+	return app
 }
 
 // ruleSetAppPicker swaps a rule set's panel for the app picker.
@@ -252,14 +237,19 @@ func (server *Server) ruleSet(name string) (config.RuleSet, bool) {
 // ruleSetAppPickerView offers the apps a rule set can block, each one
 // checked when it does.
 func ruleSetAppPickerView(set config.RuleSet) pages.RuleSetAppPickerView {
-	return pages.RuleSetAppPickerView{Name: set.Name, Groups: ruleSetAppGroups(set.Apps)}
+	chosen := slices.Concat(set.Apps, set.RestrictedApps)
+	return pages.RuleSetAppPickerView{Name: set.Name, Groups: ruleSetAppGroups(chosen, true)}
 }
 
 // ruleSetAppGroups offers the apps in the categories a rule set can block,
 // by category, plus any other app already chosen, so saving never drops one
-// set in the config file.
-func ruleSetAppGroups(chosen []string) []pages.RuleSetAppGroup {
+// set in the config file. With restrictable, it offers the search engines
+// that have a restricted mode too, for a rule set to restrict.
+func ruleSetAppGroups(chosen []string, restrictable bool) []pages.RuleSetAppGroup {
 	categories := slices.Clone(services.BlockCategories)
+	if restrictable {
+		categories = append(categories, services.CategorySearch)
+	}
 	for _, id := range chosen {
 		if service, found := services.Find(id); found && !slices.Contains(categories, service.Category) {
 			categories = append(categories, service.Category)
@@ -272,7 +262,9 @@ func ruleSetAppGroups(chosen []string) []pages.RuleSetAppGroup {
 	for _, service := range services.All() {
 		index := slices.Index(categories, service.Category)
 		picked := slices.Contains(chosen, service.ID)
-		if index < 0 || (!picked && !slices.Contains(services.BlockCategories, service.Category)) {
+		_, canRestrict := services.RestrictionFor(service.ID)
+		offered := slices.Contains(services.BlockCategories, service.Category) || (restrictable && canRestrict)
+		if index < 0 || (!picked && !offered) {
 			continue
 		}
 		app := ruleSetApp(service)
@@ -285,19 +277,79 @@ func ruleSetAppGroups(chosen []string) []pages.RuleSetAppGroup {
 	return groups
 }
 
-// saveRuleSetApps replaces the apps a rule set blocks with the ones checked
-// in the picker, then shows its panel again.
+// saveRuleSetApps replaces the apps a rule set blocks or restricts with the
+// ones checked in the picker, then shows its panel again. An app it already
+// restricts stays restricted; a newly picked search engine starts on
+// SafeSearch, and any other app is blocked.
 func (server *Server) saveRuleSetApps(writer http.ResponseWriter, request *http.Request) {
 	if err := request.ParseForm(); err != nil {
 		server.renderRuleSetChange(writer, request, "", "", refuse(http.StatusBadRequest, "Sable could not read the form."))
 		return
 	}
 	name, apps := request.FormValue("name"), request.Form["app"]
-	err := server.ruleSetService().SetApps(request.Context(), requestActor(request, ""), name, apps, ruleSetAppsMessage(name, apps))
-	server.renderRuleSetChange(writer, request, name, ruleSetAppsMessage(name, apps), err)
+	set, _ := server.ruleSet(name)
+	blocked, restricted := splitRuleSetApps(apps, set.RestrictedApps)
+	message := ruleSetAppsMessage(name, blocked)
+	switch {
+	case len(restricted) > 0 && len(blocked) == 0:
+		message = fmt.Sprintf("%s restricts %s", name, pluralApps(len(restricted)))
+	case len(restricted) > 0:
+		message += fmt.Sprintf(" and restricts %s", pluralApps(len(restricted)))
+	}
+	err := server.ruleSetService().SetApps(request.Context(), requestActor(request, ""), name, blocked, restricted, message)
+	server.renderRuleSetChange(writer, request, name, message, err)
 }
 
-// deleteRuleSetApp stops a rule set blocking one app.
+// splitRuleSetApps sorts picked apps into blocked and restricted ones.
+func splitRuleSetApps(picked, restricted []string) (blocked, stillRestricted []string) {
+	for _, id := range picked {
+		restriction, canRestrict := services.RestrictionFor(id)
+		service, _ := services.Find(id)
+		switch {
+		case canRestrict && (slices.Contains(restricted, id) || restriction.Only || service.Category == services.CategorySearch):
+			stillRestricted = append(stillRestricted, id)
+		default:
+			blocked = append(blocked, id)
+		}
+	}
+	return blocked, stillRestricted
+}
+
+// setRuleSetAppState moves an app a rule set has between blocked and
+// restricted.
+func (server *Server) setRuleSetAppState(writer http.ResponseWriter, request *http.Request) {
+	name, app, state := request.FormValue("name"), request.FormValue("app"), request.FormValue("state")
+	set, found := server.ruleSet(name)
+	if !found {
+		server.renderRuleSetChange(writer, request, name, "", refuse(http.StatusNotFound, "There is no rule set called %s.", name))
+		return
+	}
+	service, _ := services.Find(app)
+	restriction, canRestrict := services.RestrictionFor(app)
+	label := cmp.Or(service.Name, app)
+	without := func(ids []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == app })
+	}
+	blocked, restricted := without(set.Apps), without(set.RestrictedApps)
+	if len(blocked) == len(set.Apps) && len(restricted) == len(set.RestrictedApps) {
+		server.renderRuleSetChange(writer, request, name, "", refuse(http.StatusUnprocessableEntity, "%s doesn't block or restrict %s.", name, label))
+		return
+	}
+	var message string
+	switch {
+	case state == "restricted" && canRestrict:
+		restricted, message = append(restricted, app), fmt.Sprintf("%s uses %s for %s", name, restriction.Label, label)
+	case state == "blocked" && !restriction.Only:
+		blocked, message = append(blocked, app), name+" blocks "+label
+	default:
+		server.renderRuleSetChange(writer, request, name, "", refuse(http.StatusUnprocessableEntity, "%s can't be %s.", label, state))
+		return
+	}
+	err := server.ruleSetService().SetApps(request.Context(), requestActor(request, ""), name, blocked, restricted, message)
+	server.renderRuleSetChange(writer, request, name, message, err)
+}
+
+// deleteRuleSetApp stops a rule set blocking or restricting one app.
 func (server *Server) deleteRuleSetApp(writer http.ResponseWriter, request *http.Request) {
 	if err := request.ParseForm(); err != nil {
 		server.renderRuleSetChange(writer, request, "", "", refuse(http.StatusBadRequest, "Sable could not read the form."))
@@ -309,15 +361,21 @@ func (server *Server) deleteRuleSetApp(writer http.ResponseWriter, request *http
 		server.renderRuleSetChange(writer, request, name, "", refuse(http.StatusNotFound, "There is no rule set called %s.", name))
 		return
 	}
-	apps := set.Apps
 	service, _ := services.Find(app)
 	label := cmp.Or(service.Name, app)
-	if !slices.Contains(apps, app) {
+	without := func(ids []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == app })
+	}
+	blocked, restricted := without(set.Apps), without(set.RestrictedApps)
+	message := name + " no longer blocks " + label
+	switch {
+	case len(restricted) < len(set.RestrictedApps):
+		message = name + " no longer restricts " + label
+	case len(blocked) == len(set.Apps):
 		server.renderRuleSetChange(writer, request, name, "", refuse(http.StatusUnprocessableEntity, "%s doesn't block %s.", name, label))
 		return
 	}
-	message := name + " no longer blocks " + label
-	err := server.ruleSetService().SetApps(request.Context(), requestActor(request, ""), name, slices.DeleteFunc(slices.Clone(apps), func(id string) bool { return id == app }), message)
+	err := server.ruleSetService().SetApps(request.Context(), requestActor(request, ""), name, blocked, restricted, message)
 	server.renderRuleSetChange(writer, request, name, message, err)
 }
 
@@ -330,6 +388,13 @@ func ruleSetListsMessage(name string, lists []string) string {
 	default:
 		return fmt.Sprintf("%s uses %d block lists", name, len(lists))
 	}
+}
+
+func pluralApps(count int) string {
+	if count == 1 {
+		return "1 app"
+	}
+	return fmt.Sprintf("%d apps", count)
 }
 
 func ruleSetAppsMessage(name string, apps []string) string {

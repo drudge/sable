@@ -38,13 +38,11 @@ type RuleSet struct {
 	// "youtube". Each blocks every domain the app owns, as if it were one of
 	// the rule set's own blocked domains.
 	Apps []string `toml:"apps,omitempty"`
-	// SafeSearch points Google, Bing and DuckDuckGo at their SafeSearch
-	// servers for the rule set's devices, so explicit results are hidden
-	// whatever the browser is set to.
-	SafeSearch bool `toml:"safe_search,omitempty"`
-	// YouTubeRestricted points YouTube at its Restricted Mode servers for the
-	// rule set's devices, in the app and on the web.
-	YouTubeRestricted bool `toml:"youtube_restricted,omitempty"`
+	// RestrictedApps are apps with a restricted mode, such as SafeSearch on
+	// "google-search" or Restricted Mode on "youtube", that the rule set's
+	// devices may use only in that mode. An app is blocked or restricted,
+	// never both.
+	RestrictedApps []string `toml:"restricted_apps,omitempty"`
 	// Schedules turn blocking on for the rule set's devices at set times,
 	// such as a bedtime.
 	Schedules []Schedule `toml:"schedules,omitempty"`
@@ -57,15 +55,14 @@ func cloneRuleSets(sets []RuleSet) []RuleSet {
 	cloned := make([]RuleSet, len(sets))
 	for index, set := range sets {
 		cloned[index] = RuleSet{
-			Name:              set.Name,
-			Off:               set.Off,
-			Lists:             append([]string(nil), set.Lists...),
-			Domains:           append([]string(nil), set.Domains...),
-			AllowedDomains:    append([]string(nil), set.AllowedDomains...),
-			Apps:              append([]string(nil), set.Apps...),
-			SafeSearch:        set.SafeSearch,
-			YouTubeRestricted: set.YouTubeRestricted,
-			Schedules:         cloneSchedules(set.Schedules),
+			Name:           set.Name,
+			Off:            set.Off,
+			Lists:          append([]string(nil), set.Lists...),
+			Domains:        append([]string(nil), set.Domains...),
+			AllowedDomains: append([]string(nil), set.AllowedDomains...),
+			Apps:           append([]string(nil), set.Apps...),
+			RestrictedApps: append([]string(nil), set.RestrictedApps...),
+			Schedules:      cloneSchedules(set.Schedules),
 		}
 	}
 	return cloned
@@ -80,6 +77,7 @@ func (settings *Blocking) normalizeRuleSets() {
 		set.Domains = normalizePolicyDomains(set.Domains)
 		set.AllowedDomains = normalizePolicyDomains(set.AllowedDomains)
 		set.Apps = sortedUnique(set.Apps)
+		set.RestrictedApps = sortedUnique(set.RestrictedApps)
 		normalizeSchedules(set.Schedules)
 	}
 	slices.SortFunc(settings.RuleSets, func(left, right RuleSet) int {
@@ -127,6 +125,7 @@ func (settings Blocking) validateRuleSets() []error {
 				validationErrors = append(validationErrors, fmt.Errorf("%s.apps[%d] names no app called %q", field, appIndex, app))
 			}
 		}
+		validationErrors = append(validationErrors, validateRestrictedApps(field, set)...)
 		validationErrors = append(validationErrors, validateSchedules(field, set.Schedules)...)
 	}
 	return validationErrors
@@ -281,4 +280,19 @@ func (settings *Blocking) noBlockingRuleSet() string {
 		}
 		name = fmt.Sprintf("%s %d", NoBlockingRuleSetName, suffix)
 	}
+}
+
+// validateRestrictedApps checks each restricted app has a restricted mode and
+// isn't blocked by the same rule set too.
+func validateRestrictedApps(field string, set RuleSet) []error {
+	var validationErrors []error
+	for index, app := range set.RestrictedApps {
+		switch _, restrictable := services.RestrictionFor(app); {
+		case !restrictable:
+			validationErrors = append(validationErrors, fmt.Errorf("%s.restricted_apps[%d] %q has no restricted mode", field, index, app))
+		case slices.Contains(set.Apps, app):
+			validationErrors = append(validationErrors, fmt.Errorf("%s.restricted_apps[%d] %q is also in apps; an app is blocked or restricted, not both", field, index, app))
+		}
+	}
+	return validationErrors
 }
