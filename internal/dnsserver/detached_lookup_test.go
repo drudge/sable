@@ -191,3 +191,47 @@ func TestAbandonedRecursiveLookupCachesItsAnswer(t *testing.T) {
 		t.Fatalf("the authority was asked %d times, want once", asked)
 	}
 }
+
+// A lookup that fails after every client gave up on it caches the failure,
+// so the devices' retries back off instead of each starting the same doomed
+// walk. One name whose servers never answered was walked every two minutes
+// for hours.
+func TestAbandonedRecursiveLookupCachesItsFailure(t *testing.T) {
+	t.Parallel()
+	configuration := testRuntimeConfig()
+	configuration.Mode = "recursive"
+	configuration.Forwarders = nil
+	configuration.RootHints = []string{"192.0.2.1:53"}
+	configuration.Timeout = 50 * time.Millisecond
+	configuration.CacheFailureTTL = 10
+	runtime, err := Compile(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(runtime)
+	defer handler.Close()
+	release := make(chan struct{})
+	handler.upstreamExchange = func(_ context.Context, _ *dns.Msg, _ string, _ time.Duration) (*dns.Msg, error) {
+		<-release
+		return nil, errors.New("not answering")
+	}
+	request := new(dns.Msg)
+	request.SetQuestion("com.", dns.TypeA)
+	if result := handler.resolveForClient(request.Copy(), runtime, "192.0.2.100"); !result.stillRunning {
+		t.Fatal("the first client's wait should have run out while the lookup ran")
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if cached, found := runtime.cache.Get(request); found {
+			if cached.Rcode != dns.RcodeServerFailure {
+				t.Fatalf("cached %s, want SERVFAIL", dns.RcodeToString[cached.Rcode])
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the lookup failed with no client waiting and left nothing in the cache")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

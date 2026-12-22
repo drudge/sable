@@ -746,6 +746,7 @@ func TestPrivateClusterCATrustIsBundledAndPersistsOnReplica(t *testing.T) {
 	}
 	transport := trustedClient.Transport.(*http.Transport)
 	// The generated anchor holds the classical CA and the ML-DSA one.
+	//lint:ignore SA1019 the pool holds only the cluster CAs, never SystemCertPool's.
 	if subjects := transport.TLSClientConfig.RootCAs.Subjects(); len(subjects) != 2 {
 		t.Fatalf("cluster trust pool contains %d roots, want the pinned cluster CAs only", len(subjects))
 	}

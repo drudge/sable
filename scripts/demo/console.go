@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -43,21 +40,6 @@ func newConsole(baseURL string) *console {
 			},
 		},
 	}
-}
-
-// trustCluster teaches the client to trust a node's cluster certificate, which
-// is what the HTTPS console and the enrollment endpoints present.
-func (c *console) trustCluster(trustAnchorPath string) error {
-	authority, err := os.ReadFile(trustAnchorPath)
-	if err != nil {
-		return fmt.Errorf("read cluster trust anchor: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(authority) {
-		return fmt.Errorf("cluster trust anchor %s holds no certificates", trustAnchorPath)
-	}
-	c.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
-	return nil
 }
 
 // SessionCookies renders the current session as a Cookie header, which is how
