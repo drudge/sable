@@ -31,6 +31,9 @@ const (
 	// An upper bound on refreshes started per scan, so a cache full of expiring
 	// popular entries cannot spawn tens of thousands of upstream queries at once.
 	maximumPrefetchBatch = 64
+	// RFC 9520 lets a resolver back off on a question that keeps failing but
+	// says not to hold a failure longer than five minutes.
+	maximumFailureBackoff = 300
 )
 
 // cacheKey identifies an answer, not the client that asked for it. The EDNS
@@ -57,6 +60,11 @@ type cacheEntry struct {
 	hitWindow  time.Time
 	hits       uint32
 	refreshing bool
+	// failures counts the SERVFAILs stored for this question in a row, and
+	// failureMemory is how long the streak is remembered once the cached
+	// failure expires, so the next failure can back off further.
+	failures      uint8
+	failureMemory time.Time
 }
 
 type cacheShard struct {
@@ -275,9 +283,31 @@ func entrySatisfies(entry *cacheEntry, request *dns.Msg) bool {
 }
 
 // entryDead reports whether both an entry's fresh and stale windows have closed,
-// which is the only point at which it is safe to drop.
+// which is the only point at which it is safe to drop. An expired failure is
+// kept while its streak is remembered; it is never served, only counted.
 func entryDead(entry *cacheEntry, now time.Time) bool {
-	return !now.Before(entry.expiresAt) && (entry.staleUntil.IsZero() || !now.Before(entry.staleUntil))
+	return !now.Before(entry.expiresAt) && (entry.staleUntil.IsZero() || !now.Before(entry.staleUntil)) &&
+		!now.Before(entry.failureMemory)
+}
+
+// backOff stretches a failure's lifetime when the same question failed last
+// time too, doubling from the failure TTL up to five minutes (RFC 9520
+// section 3.2). previous is the element the failure replaces, if any. The
+// streak is remembered for as long again as the failure is cached, so a
+// question that fails every time it is asked backs off, and one that failed
+// once a while ago starts over.
+func (cache *ResponseCache) backOff(entry *cacheEntry, previous *list.Element, ttl uint32, now time.Time) {
+	entry.failures = 1
+	if previous != nil {
+		if last := previous.Value.(*cacheEntry); last.failures > 0 && now.Before(last.failureMemory) {
+			entry.failures = min(last.failures+1, 16)
+		}
+	}
+	backoff := max(uint64(ttl), min(uint64(ttl)<<(entry.failures-1), maximumFailureBackoff))
+	lifetime := time.Duration(backoff) * time.Second
+	entry.expiresAt = now.Add(lifetime)
+	entry.failureMemory = entry.expiresAt.Add(lifetime)
+	setResponseTTLs(entry.response, uint32(backoff))
 }
 
 // PrefetchClaim is the right to refresh one cache entry, which only one caller
@@ -485,6 +515,9 @@ func (cache *ResponseCache) Set(request, response *dns.Msg, dnssecOK bool) bool 
 
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
+	if response.Rcode == dns.RcodeServerFailure {
+		cache.backOff(entry, shard.entries[key], ttl, now)
+	}
 	if element, found := shard.entries[key]; found {
 		// Carry the popularity sample across a refresh. Starting from zero would
 		// make a hot entry re-earn its eligibility every TTL, so prefetching would

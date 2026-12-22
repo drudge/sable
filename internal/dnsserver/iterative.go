@@ -440,7 +440,7 @@ func (walk *iterativeWalk) minimize(ctx context.Context, name string) error {
 		if walk.walked != "" && dns.IsSubDomain(candidate, walk.walked) {
 			continue
 		}
-		response, err := walk.ask(ctx, candidate, dns.TypeNS)
+		response, _, err := walk.ask(ctx, candidate, dns.TypeNS)
 		if err != nil {
 			return err
 		}
@@ -483,7 +483,7 @@ func (walk *iterativeWalk) answer(ctx context.Context, question dns.Question) (*
 	var cnameChain []dns.RR
 	current := question
 	for hops := 0; hops <= maximumIterativeDepth; hops++ {
-		response, err := walk.ask(ctx, current.Name, current.Qtype)
+		response, bare, err := walk.ask(ctx, current.Name, current.Qtype)
 		if err != nil {
 			return nil, err
 		}
@@ -510,6 +510,15 @@ func (walk *iterativeWalk) answer(ctx context.Context, question dns.Question) (*
 		}
 		zone, names, referral := referralFrom(response, current.Name)
 		if !referral {
+			if bare {
+				// Every server for the zone said the name has nothing of this
+				// type and named no other servers. That is NODATA without the
+				// SOA RFC 2308 asks for, as some GSLBs send for HTTPS queries.
+				if len(cnameChain) > 0 {
+					response.Answer = append(cnameChain, response.Answer...)
+				}
+				return response, nil
+			}
 			return nil, fmt.Errorf("authority returned neither an answer nor a referral for %s", dns.Fqdn(current.Name))
 		}
 		// A zone's servers can only refer down. A referral to the zone itself
@@ -526,14 +535,17 @@ func (walk *iterativeWalk) answer(ctx context.Context, question dns.Question) (*
 }
 
 // ask sends a question to the closest servers and keeps only the records
-// they speak for.
-func (walk *iterativeWalk) ask(ctx context.Context, name string, recordType uint16) (*dns.Msg, error) {
-	response, err := walk.handler.exchangeIterative(ctx, iterativeQuery(name, recordType), walk.servers, walk.closestZone, walk.runtime, walk.budget)
+// they speak for. bare reports whether the reply was a bare NODATA as it
+// arrived (bareNoData), before scrubbing could empty its authority section:
+// a referral above the zone is scrubbed to nothing, and that is no answer.
+func (walk *iterativeWalk) ask(ctx context.Context, name string, recordType uint16) (response *dns.Msg, bare bool, err error) {
+	response, err = walk.handler.exchangeIterative(ctx, iterativeQuery(name, recordType), walk.servers, walk.closestZone, walk.runtime, walk.budget)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	bare = bareNoData(response)
 	scrubOutOfBailiwick(response, walk.closestZone)
-	return response, nil
+	return response, bare, nil
 }
 
 // follow moves the walk down a referral to zone, refusing a zone it has
@@ -1097,6 +1109,15 @@ func iterativeTerminal(response *dns.Msg) bool {
 	return false
 }
 
+// bareNoData reports whether response is an empty NOERROR with nothing in its
+// authority section: no SOA to make it a proper NODATA, and no name servers
+// to make it a referral, upward or down. exchangeAuthorities has already
+// asked the zone's other servers by the time the walk sees it, so it is the
+// zone's answer rather than one lame server's.
+func bareNoData(response *dns.Msg) bool {
+	return response.Rcode == dns.RcodeSuccess && len(response.Answer) == 0 && len(response.Ns) == 0
+}
+
 // detachedLookup is a recursive lookup, with its DNSSEC validation, that runs
 // to its own deadline apart from the clients waiting on it.
 type detachedLookup struct {
@@ -1218,6 +1239,9 @@ func (handler *Handler) finishRecursiveLookup(key inflightKey, lookup *detachedL
 	}
 	if err != nil || response == nil {
 		forget()
+		if abandoned && handler.backgroundContext.Err() == nil {
+			runtime.cacheAbandonedFailure(request)
+		}
 		return
 	}
 	// No client is left to cache the answer, so the lookup does, and their
@@ -1226,6 +1250,18 @@ func (handler *Handler) finishRecursiveLookup(key inflightKey, lookup *detachedL
 		runtime.cacheUpstreamAnswer(request, response.Copy(), validation)
 	}
 	time.AfterFunc(detachedAnswerGrace, forget)
+}
+
+// cacheAbandonedFailure caches a failure for a lookup that failed after every
+// client that asked had been told it was still running. Without it each retry
+// starts the same doomed walk afresh, as a name whose servers never answer
+// did every two minutes for hours; with it the retries back off (RFC 9520).
+// An answer kept for serve-stale is worth more than the failure, so it stays.
+func (runtime *Runtime) cacheAbandonedFailure(request *dns.Msg) {
+	if runtime.cache.HasStale(request) {
+		return
+	}
+	runtime.cache.Set(request, errorResponse(request, fallbackErrorCode), true)
 }
 
 // answer returns a client's own copy of a finished lookup's result.
