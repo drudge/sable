@@ -101,6 +101,8 @@ func (check domainCheck) Explanation(at func(time.Time) string) string {
 		return "Everything is blocked for this device until its hold ends, apart from its allowed domains."
 	case querylog.PolicyClientBypass:
 		return "Blocking is off for devices in the " + policy.RuleSet + " rule set, so nothing is blocked."
+	case querylog.PolicyRestricted:
+		return "Not blocked, but the " + policy.RuleSet + " rule set's " + restrictionName(policy.Rule) + " points it at " + policy.Rule + "."
 	case querylog.PolicyPaused:
 		if !check.PausedUntil.IsZero() {
 			return "Blocking is paused until " + at(check.PausedUntil) + ", so nothing is blocked."

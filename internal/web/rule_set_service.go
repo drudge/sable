@@ -65,21 +65,23 @@ func (service ruleSetService) Delete(ctx context.Context, who actor, name string
 	return message, nil
 }
 
-// SetApps replaces the apps a rule set blocks. message says what changed.
-func (service ruleSetService) SetApps(ctx context.Context, who actor, name string, apps []string, message string) error {
+// SetApps replaces the apps a rule set blocks and the ones it restricts.
+// message says what changed.
+func (service ruleSetService) SetApps(ctx context.Context, who actor, name string, apps, restricted []string, message string) error {
 	action := "blocking.rule_set.apps"
 	err := service.update(ctx, who, action, func(configuration *config.Config) error {
 		index := slices.IndexFunc(configuration.Blocking.RuleSets, func(set config.RuleSet) bool { return set.Name == name })
 		if index < 0 {
 			return refuse(http.StatusNotFound, "There is no rule set called %s.", name)
 		}
-		for _, app := range apps {
+		for _, app := range slices.Concat(apps, restricted) {
 			if _, found := services.Find(app); !found {
 				return refuse(http.StatusUnprocessableEntity, "Sable doesn't know an app called %s.", app)
 			}
 		}
 		sets := slices.Clone(configuration.Blocking.RuleSets)
 		sets[index].Apps = slices.Compact(slices.Sorted(slices.Values(apps)))
+		sets[index].RestrictedApps = slices.Compact(slices.Sorted(slices.Values(restricted)))
 		configuration.Blocking.RuleSets = sets
 		return nil
 	})

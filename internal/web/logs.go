@@ -714,6 +714,9 @@ func queryDecisionView(decision querylog.Decision) pages.QueryDecisionView {
 		}
 	case querylog.PolicyNoMatch:
 		view.Policy = "No blocking rule matched"
+	case querylog.PolicyRestricted:
+		view.Policy = "Restricted by rule set"
+		view.PolicyDetail = "Pointed at " + decision.PolicyRule + " by the " + decision.RuleSet + " rule set's " + restrictionName(decision.PolicyRule)
 	}
 	// Any other answer under a rule set says which one the device used.
 	if decision.RuleSet != "" && !decision.OwnRule && decision.Schedule == "" && decision.Policy != querylog.PolicyClientBypass {
@@ -837,4 +840,12 @@ func queryLogAPIEntries(entries []querylog.Entry) []queryLogAPIEntry {
 		})
 	}
 	return result
+}
+
+// restrictionName names the rule set switch behind a restricted server.
+func restrictionName(target string) string {
+	if target == "restrict.youtube.com" { // dnsserver.YouTubeRestrictedServer
+		return "YouTube Restricted Mode"
+	}
+	return "SafeSearch"
 }

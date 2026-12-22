@@ -23,6 +23,9 @@ type RuleSetPolicy struct {
 	// Clients are the IP addresses, CIDR networks and hardware addresses the
 	// set applies to.
 	Clients []string
+	// RestrictedApps are the apps, by catalog ID, whose names point at their
+	// restricted servers for the set's clients, such as "youtube".
+	RestrictedApps []string
 	// Schedules turn blocking on for the set's clients at set times. One that
 	// blocks everything applies even when the set's blocking is off, as a
 	// hold does.
@@ -43,6 +46,9 @@ type ruleSet struct {
 	// schedules is nil for a set without any, so a query checks the clock
 	// only when one could apply.
 	schedules []*schedule
+	// restricted holds the apps whose restricted servers the set's clients
+	// are pointed at; nil when there are none.
+	restricted map[string]struct{}
 }
 
 // allowList holds allowed names: exact ones, and wildcards that allow every
@@ -123,6 +129,12 @@ func (runtime *Runtime) compileRuleSets(configuration RuntimeConfig) error {
 
 func (runtime *Runtime) compileRuleSet(policy RuleSetPolicy) (ruleSet, error) {
 	set := ruleSet{name: policy.Name, off: policy.Off}
+	for _, app := range policy.RestrictedApps {
+		if set.restricted == nil {
+			set.restricted = make(map[string]struct{}, len(policy.RestrictedApps))
+		}
+		set.restricted[app] = struct{}{}
+	}
 	for _, schedulePolicy := range policy.Schedules {
 		compiled, err := compileSchedule(policy.Name, schedulePolicy)
 		if err != nil {

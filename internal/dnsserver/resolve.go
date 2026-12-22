@@ -288,6 +288,9 @@ func (handler *Handler) resolveRequest(request *dns.Msg, name string, runtime *R
 		return resolution{response: runtime.blockedResponse(request), source: querylog.SourceBlocked,
 			decision: policy.decision("", querylog.ResolverBlocked)}
 	}
+	if restrictedPolicy(policy) {
+		return handler.resolveRestricted(request, policy, runtime, clientIP)
+	}
 	if response, found, claim := runtime.cache.GetWithPrefetch(request); found {
 		handler.cacheHits.Add(1)
 		if claim.Held() {
