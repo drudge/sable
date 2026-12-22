@@ -373,6 +373,55 @@ func TestHandlerReturnsStaleAfterConfiguredMaximumWait(t *testing.T) {
 	}
 }
 
+func TestHandlerZeroStaleWaitAnswersAtOnceAndRefreshes(t *testing.T) {
+	t.Parallel()
+
+	configuration := testRuntimeConfig()
+	configuration.CacheSize = 4
+	configuration.ServeStale = true
+	configuration.CacheStaleTTL = 60
+	configuration.CacheStaleAnswerTTL = 12
+	configuration.CacheStaleResetTTL = 10
+	configuration.CacheStaleMaxWait = 0
+	configuration.Timeout = 5 * time.Second
+	runtime, err := Compile(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, time.August, 8, 0, 0, 0, 0, time.UTC)
+	runtime.cache.now = func() time.Time { return clock }
+	request := cacheRequest("optimistic.example.", 1)
+	runtime.cache.Set(request, positiveResponse(request, 5), true)
+	clock = clock.Add(5 * time.Second)
+	handler := NewHandler(runtime)
+	release := make(chan struct{})
+	handler.upstreamExchange = func(ctx context.Context, query *dns.Msg, _ string, _ time.Duration) (*dns.Msg, error) {
+		select {
+		case <-release:
+			return positiveResponse(query, 300), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	result := handler.resolve(request, runtime)
+	if result.source != querylog.SourceCache || len(result.response.Answer) != 1 || result.response.Answer[0].Header().Ttl != 12 {
+		t.Fatalf("optimistic resolution = source %q response %+v, want the stale answer with TTL 12", result.source, result.response)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		response, found := runtime.cache.Get(request)
+		if found && response.Answer[0].Header().Ttl > 12 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background refresh never replaced the stale entry: found = %v, TTL = %v", found, cachedAnswerTTL(response, found))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestResponseCacheRemainsBounded(t *testing.T) {
 	t.Parallel()
 

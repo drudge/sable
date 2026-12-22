@@ -3210,7 +3210,7 @@ func SettingsCachePanel(view SettingsPageView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = components.Field(components.FieldProps{ID: "settings-cache-stale-max-wait-ms", Label: "Max Wait (ms)", Help: "Wait before returning stale data.", Input: templ.Attributes{"type": "number", "name": "cache_stale_max_wait_ms", "min": "1", "max": "60000", "value": fmt.Sprint(view.CacheStaleMaxWaitMS), "required": true}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.Field(components.FieldProps{ID: "settings-cache-stale-max-wait-ms", Label: "Max Wait (ms)", Help: "Wait before returning stale data; 0 answers at once.", Input: templ.Attributes{"type": "number", "name": "cache_stale_max_wait_ms", "min": "0", "max": "60000", "value": fmt.Sprint(view.CacheStaleMaxWaitMS), "required": true}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
