@@ -20,6 +20,7 @@ const {chromium} = playwright;
     const dialog = page.getByRole('dialog', {name: 'Edit Scope'}).filter({visible: true});
     await dialog.waitFor();
     await dialog.getByLabel('Range End').fill('203.0.113.5');
+    await dialog.getByLabel('Router', {exact: true}).fill('nope');
     // The operator opens Advanced Options and scrolls down the form to Save.
     await dialog.getByText('Advanced Options').click();
     const scrolled = await dialog.evaluate(element => {
@@ -32,7 +33,15 @@ const {chromium} = playwright;
 
     const notice = dialog.locator('.dhcp-form-notice [role="alert"]');
     await notice.waitFor();
-    console.log(`refused: ${(await notice.textContent()).trim()}`);
+    console.log(`refused: ${(await notice.innerText()).trim()}`);
+    // Two fields were refused, so the message has two lines and shows both.
+    const message = await notice.locator('.notification-copy > p').evaluate(element => {
+      const style = getComputedStyle(element);
+      return {lines: element.textContent.split('\n').length, whiteSpace: style.whiteSpace, shown: Math.round(element.getBoundingClientRect().height / parseFloat(style.lineHeight))};
+    });
+    assert.equal(message.lines, 2, 'the refused save names both problems');
+    assert.equal(message.whiteSpace, 'pre-line');
+    assert.ok(message.shown >= 2, 'each problem starts on its own line');
     // Wait for the scroll to settle, then the whole card must sit inside the
     // dialog's visible area: none of it cut off by the dialog's top edge.
     let last = -1, still = 0;
@@ -58,6 +67,29 @@ const {chromium} = playwright;
     });
     assert.deepEqual(covered, [], 'the refused save error covers no dialog button');
     console.log('PASS a refused Edit Scope save scrolls its error into view on a phone');
+
+    // However the dialog closes, it opens again without the old error.
+    const closes = {
+      Cancel: () => dialog.locator('.dialog-footer [data-dialog-close]').click(),
+      Escape: () => page.keyboard.press('Escape'),
+    };
+    for (const [name, close] of Object.entries(closes)) {
+      if (!await dialog.isVisible()) {
+        await page.getByRole('button', {name: /^Edit scope /}).first().click();
+        await dialog.waitFor();
+        await dialog.locator('.dialog-footer button[type="submit"]').click();
+      }
+      await notice.waitFor();
+      await close();
+      await dialog.waitFor({state: 'hidden'});
+      await page.getByRole('button', {name: /^Edit scope /}).first().click();
+      await dialog.waitFor();
+      assert.equal(await notice.count(), 0, `the old error is gone after ${name} and reopening`);
+      assert.equal(await dialog.locator('.dhcp-form-notice').isVisible(), false, `the empty notice takes no room after ${name}`);
+      await dialog.locator('.dialog-footer [data-dialog-close]').click();
+      await dialog.waitFor({state: 'hidden'});
+    }
+    console.log('PASS a reopened dialog starts without its old error');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

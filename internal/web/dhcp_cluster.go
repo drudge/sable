@@ -125,6 +125,10 @@ func dhcpFormRanges(ranges []config.DHCPRange, start, end string, nodes []cluste
 	if start == "" && end == "" {
 		return nil, nil
 	}
+	// Compare the bounds in the form the saved ranges are in.
+	whole := config.DHCPRange{Start: start, End: end}
+	whole.Normalize()
+	start, end = whole.Start, whole.End
 	ids := make([]string, len(nodes))
 	for index, node := range nodes {
 		ids[index] = node.ID
