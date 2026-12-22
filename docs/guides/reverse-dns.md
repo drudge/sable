@@ -37,9 +37,13 @@ For IPv4 delegations smaller than a full octet boundary, coordinate the classles
 
 The [UniFi guide](unifi.md) enables reverse records per network. Sable derives reverse zones from the network subnet and reconciles the A, AAAA, and PTR records it owns. Do not hand-edit integration-owned entries; correct the device name, address, or network mapping upstream.
 
+## Let OPNsense maintain the pair
+
+The [OPNsense guide](opnsense.md) does the same for an OPNsense firewall's DHCP mappings and leases, with an API key.
+
 ## Ask another router for its names
 
-If your router is not UniFi but its own DNS already names DHCP clients (OPNsense, pfSense, OpenWrt, and most consumer routers can), Sable can ask it. Turn on the router's option that registers DHCP leases in its DNS. On OPNsense that is **Register DHCP leases** under Dnsmasq, or **Register DHCP leases** and **Register DHCP static mappings** under Unbound.
+If your router is not UniFi or OPNsense but its own DNS already names DHCP clients (pfSense, OpenWrt, and most consumer routers can, and so can an OPNsense firewall you'd rather not give an API key), Sable can ask it. Turn on the router's option that registers DHCP leases in its DNS. On OPNsense that is **Register DHCP leases** under Dnsmasq, or **Register DHCP leases** and **Register DHCP static mappings** under Unbound.
 
 Then create a [Forwarder zone](../reference/zones/forwarder.md) for each name space the router answers, with an FWD record pointing at the router:
 
