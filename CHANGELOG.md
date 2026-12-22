@@ -8,6 +8,19 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [Unreleased]
+
+### Network boot settings move into Advanced Options
+
+- **PXE boot fields now sit with the scope's other advanced settings.** In the
+  DHCP scope dialog, the separate **Network Boot (PXE)** section is gone, and
+  its fields are now directly inside **Advanced Options**. **Boot Server** holds
+  **Server IP** and **Server Name**; **Boot Files** holds **Default (BIOS)**,
+  **iPXE File or URL**, **UEFI x64** and **UEFI ARM64**.
+- **Nothing to change in your configuration.** Existing boot settings and
+  `[dhcp.scopes.boot]` keys work as before. See the
+  [DHCP guide](https://github.com/drudge/sable/blob/main/docs/guides/dhcp.md#network-boot).
+
 ## [1.11.0-beta.4] - 2026-12-21
 
 This beta lets a rule set keep search engines and YouTube in their
