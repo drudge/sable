@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drudge/sable/internal/unifi"
+	"github.com/drudge/sable/internal/routers"
 )
 
 // unifiTrafficHistory is how long each station's hourly traffic counters are
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS sable_unifi_station_traffic (
 // stations in place of the last read's, and adds each station's traffic
 // counter to its hourly history. The UniFi sync calls it after each read, off
 // the DNS request path. Nothing is kept while client tracking is off.
-func (store *Store) RecordUniFiReading(ctx context.Context, inventory unifi.Inventory, readAt time.Time) error {
+func (store *Store) RecordUniFiReading(ctx context.Context, inventory routers.Inventory, readAt time.Time) error {
 	// With Insights off nothing about a device is kept.
 	if !store.ClientTracking() {
 		return nil
@@ -61,7 +61,7 @@ func (store *Store) RecordUniFiReading(ctx context.Context, inventory unifi.Inve
 	})
 }
 
-func (store *Store) recordUniFiReading(ctx context.Context, transaction *sql.Tx, inventory unifi.Inventory, readAt time.Time) error {
+func (store *Store) recordUniFiReading(ctx context.Context, transaction *sql.Tx, inventory routers.Inventory, readAt time.Time) error {
 	for _, table := range []string{"sable_unifi_network", "sable_unifi_station"} {
 		if _, err := transaction.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return fmt.Errorf("clear %s: %w", table, err)
@@ -110,14 +110,14 @@ ON CONFLICT (mac, hour) DO UPDATE SET connected_at = excluded.connected_at, byte
 // UniFiReading returns the controller's latest networks and stations, with
 // each station's hourly traffic counters since a moment. A database that has
 // never read a controller returns a reading with no ReadAt.
-func (store *Store) UniFiReading(ctx context.Context, since time.Time) (unifi.Reading, error) {
-	reading := unifi.Reading{Traffic: make(map[string][]unifi.TrafficSample)}
+func (store *Store) UniFiReading(ctx context.Context, since time.Time) (routers.Reading, error) {
+	reading := routers.Reading{Traffic: make(map[string][]routers.TrafficSample)}
 	networks, err := store.database.QueryContext(ctx, "SELECT id, name, gateway, dhcp, dhcp_dns, read_at FROM sable_unifi_network ORDER BY name, id")
 	if err != nil {
 		return reading, fmt.Errorf("read UniFi networks: %w", err)
 	}
 	for networks.Next() {
-		var network unifi.Network
+		var network routers.Network
 		var gateway, servers string
 		var readAt any
 		if err := networks.Scan(&network.ID, &network.Name, &gateway, &network.DHCP, &servers, &readAt); err != nil {
@@ -144,7 +144,7 @@ FROM sable_unifi_station ORDER BY mac`)
 		return reading, fmt.Errorf("read UniFi stations: %w", err)
 	}
 	for stations.Next() {
-		var station unifi.Station
+		var station routers.Station
 		var addresses string
 		var connected, lastSeen, readAt any
 		var bytes int64
@@ -198,7 +198,7 @@ WHERE hour >= `+store.placeholder(1)+` ORDER BY mac, hour`, since.UTC().Truncate
 		if err := traffic.Scan(&mac, &connected, &bytes, &readAt); err != nil {
 			return reading, fmt.Errorf("scan UniFi station traffic: %w", err)
 		}
-		sample := unifi.TrafficSample{Bytes: uint64(max(bytes, 0))}
+		sample := routers.TrafficSample{Bytes: uint64(max(bytes, 0))}
 		if sample.ConnectedAt, err = databaseTime(connected); err != nil {
 			return reading, fmt.Errorf("read UniFi station traffic connection: %w", err)
 		}
@@ -211,7 +211,7 @@ WHERE hour >= `+store.placeholder(1)+` ORDER BY mac, hour`, since.UTC().Truncate
 }
 
 // laterReading moves a reading's time up to a row's, when the row is newer.
-func laterReading(reading *unifi.Reading, value any) error {
+func laterReading(reading *routers.Reading, value any) error {
 	read, err := databaseTime(value)
 	if err != nil {
 		return fmt.Errorf("read UniFi reading time: %w", err)

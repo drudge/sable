@@ -1,4 +1,4 @@
-package unifi
+package routers
 
 import (
 	"errors"
@@ -22,8 +22,8 @@ var (
 	apostrophePattern = regexp.MustCompile(`['\x{2018}\x{2019}]`)
 )
 
-// SanitizeLabel reduces a UniFi display name to a single DNS label. UniFi lets
-// people name a device anything at all, so this is deliberately aggressive: it
+// SanitizeLabel reduces a router's display name to a single DNS label. Routers
+// let people name a device anything at all, so this is deliberately aggressive: it
 // keeps letters, digits, and separating hyphens and discards everything else.
 // An empty result means the name carried no usable characters.
 func SanitizeLabel(value string) string {

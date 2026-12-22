@@ -15,6 +15,7 @@ import (
 
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/querylog"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/unifi"
 	"github.com/drudge/sable/internal/zone"
 )
@@ -101,26 +102,26 @@ func (stub *stubCredentials) Clear(context.Context) error {
 }
 
 type stubReader struct {
-	inventory unifi.Inventory
+	inventory routers.Inventory
 	err       error
 	calls     int
 }
 
-func (stub *stubReader) Inventory(context.Context) (unifi.Inventory, error) {
+func (stub *stubReader) Inventory(context.Context) (routers.Inventory, error) {
 	stub.calls++
 	if stub.err != nil {
-		return unifi.Inventory{}, stub.err
+		return routers.Inventory{}, stub.err
 	}
 	return stub.inventory, nil
 }
 
-func testInventory() unifi.Inventory {
-	return unifi.Inventory{
-		Networks: []unifi.Network{
+func testInventory() routers.Inventory {
+	return routers.Inventory{
+		Networks: []routers.Network{
 			{ID: "net-lan", Name: "Default", Slug: "default", Subnets: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}},
 			{ID: "net-iot", Name: "IoT", Slug: "iot", Subnets: []netip.Prefix{netip.MustParsePrefix("192.168.30.0/24")}},
 		},
-		Hosts: []unifi.Host{
+		Hosts: []routers.Host{
 			{MAC: "aa:01", Hostname: "Printer", Address: netip.MustParseAddr("192.168.1.10"), NetworkID: "net-lan", Reserved: true},
 			{MAC: "aa:02", Hostname: "Laptop", Address: netip.MustParseAddr("192.168.30.50"), NetworkID: "net-iot"},
 		},
@@ -141,7 +142,7 @@ func testSettings(networks ...config.UniFiNetwork) config.UniFi {
 func mapping(id, name, zoneName string) config.UniFiNetwork {
 	return config.UniFiNetwork{
 		ID: id, Name: name, Zone: zoneName,
-		HostnameTemplate: unifi.DefaultHostnameTemplate,
+		HostnameTemplate: routers.DefaultHostnameTemplate,
 		TTL:              300, Reverse: true, Enabled: true,
 	}
 }
@@ -237,7 +238,7 @@ func TestUniFiSyncKeepsAHostThroughAShortAbsence(t *testing.T) {
 
 	// Every client drops out of the controller's list for a few minutes, as
 	// phones do when their Wi-Fi naps. Their records stay put.
-	reader := &stubReader{inventory: unifi.Inventory{Networks: testInventory().Networks}}
+	reader := &stubReader{inventory: routers.Inventory{Networks: testInventory().Networks}}
 	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
 	syncer.controller = nil
 	syncer.now = func() time.Time { return syncTestTime.Add(5 * time.Minute) }
@@ -269,10 +270,10 @@ func TestUniFiSyncLeavesHandAuthoredRecordsAlone(t *testing.T) {
 	// The printer leaves the network entirely, so once the grace period is
 	// over its synchronized record must be removed while the hand-authored
 	// record stays.
-	reader := &stubReader{inventory: unifi.Inventory{Networks: testInventory().Networks}}
+	reader := &stubReader{inventory: routers.Inventory{Networks: testInventory().Networks}}
 	syncer.newReader = func(unifi.Options) (unifiInventoryReader, error) { return reader, nil }
 	syncer.controller = nil // the sync keeps its client between runs
-	syncer.now = func() time.Time { return syncTestTime.Add(unifi.HostGrace) }
+	syncer.now = func() time.Time { return syncTestTime.Add(routers.HostGrace) }
 	syncer.runOnce(t.Context())
 
 	forward := editor.zone(t, "clients.example.net")
@@ -512,7 +513,7 @@ func TestUniFiPreviewMatchesApply(t *testing.T) {
 func TestUniFiSyncReportsSkippedEntries(t *testing.T) {
 	editor := &stubZoneEditor{}
 	inventory := testInventory()
-	inventory.Hosts = append(inventory.Hosts, unifi.Host{
+	inventory.Hosts = append(inventory.Hosts, routers.Host{
 		MAC: "aa:03", Hostname: "***", Address: netip.MustParseAddr("192.168.1.77"), NetworkID: "net-lan",
 	})
 	settings := testSettings(mapping("net-lan", "Default", "clients.example.net"), mapping("net-gone", "Removed", "old.example.net"))
@@ -560,7 +561,7 @@ func TestUniFiSyncReportsMissingNetworksAndMatchesAliases(t *testing.T) {
 func TestUniFiSyncCollapsesDuplicateNames(t *testing.T) {
 	editor := &stubZoneEditor{}
 	inventory := testInventory()
-	inventory.Hosts = []unifi.Host{
+	inventory.Hosts = []routers.Host{
 		{MAC: "aa:01", Hostname: "Printer", Address: netip.MustParseAddr("192.168.1.10"), NetworkID: "net-lan"},
 		{MAC: "aa:02", Hostname: "printer!", Address: netip.MustParseAddr("192.168.1.11"), NetworkID: "net-lan"},
 	}
@@ -686,8 +687,8 @@ func TestUniFiSyncFindsDevicesWithoutPublishing(t *testing.T) {
 	reverse.Records = append(reverse.Records, zone.Record{Name: "10", Type: "PTR", Value: "printer.clients.example.net.", TTL: 300, Source: zone.SourceUniFi})
 	editor := &stubZoneEditor{zones: []zone.Zone{reverse}}
 	inventory := testInventory()
-	inventory.Gear = []unifi.Host{{MAC: "aa:ff", Hostname: "Office AP", Address: netip.MustParseAddr("192.168.1.2"), Kind: "access point"}}
-	inventory.Stations = []unifi.Station{
+	inventory.Gear = []routers.Host{{MAC: "aa:ff", Hostname: "Office AP", Address: netip.MustParseAddr("192.168.1.2"), Kind: "access point"}}
+	inventory.Stations = []routers.Station{
 		{MAC: "aa:02", Name: "Laptop", Address: netip.MustParseAddr("192.168.30.50")},
 		{MAC: "aa:03", Address: netip.MustParseAddr("192.168.30.51"), IPv6: []netip.Addr{netip.MustParseAddr("2001:db8::51")}},
 		{MAC: "aa:ff", Name: "Office AP", Address: netip.MustParseAddr("192.168.1.2")},
@@ -698,8 +699,8 @@ func TestUniFiSyncFindsDevicesWithoutPublishing(t *testing.T) {
 	}
 	settings.FindDevices = true
 	syncer := newTestSyncer(t, settings, editor, &stubReader{inventory: inventory})
-	var read []unifi.Station
-	syncer.reading = func(_ context.Context, inventory unifi.Inventory, _ time.Time) error {
+	var read []routers.Station
+	syncer.reading = func(_ context.Context, inventory routers.Inventory, _ time.Time) error {
 		read = inventory.Stations
 		return nil
 	}
@@ -742,7 +743,7 @@ type blockingReader struct {
 	reading, release chan struct{}
 }
 
-func (reader blockingReader) Inventory(context.Context) (unifi.Inventory, error) {
+func (reader blockingReader) Inventory(context.Context) (routers.Inventory, error) {
 	close(reader.reading)
 	<-reader.release
 	return testInventory(), nil

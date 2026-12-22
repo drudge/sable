@@ -15,6 +15,7 @@ import (
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/dnsname"
 	"github.com/drudge/sable/internal/durationfmt"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/store"
 	"github.com/drudge/sable/internal/unifi"
 	"github.com/drudge/sable/internal/web/pages"
@@ -23,10 +24,10 @@ import (
 
 // unifiController is the console's view of the UniFi host synchronizer.
 type unifiController interface {
-	Status() unifi.Status
+	Status() routers.Status
 	SyncNow()
-	Preview(context.Context, config.UniFi) (unifi.Plan, error)
-	Inventory(context.Context, config.UniFi) (unifi.Inventory, error)
+	Preview(context.Context, config.UniFi) (routers.Plan, error)
+	Inventory(context.Context, config.UniFi) (routers.Inventory, error)
 	PutCredentials(context.Context, unifi.Credentials) error
 	StoredCredentials(context.Context) (unifi.Credentials, bool)
 	ForgetCredentials(context.Context) error
@@ -72,7 +73,7 @@ func (server *Server) integrationsView(request *http.Request, message, errorMess
 			SyncActive:       settings.SyncsActiveClients(),
 			CAFile:           settings.CAFile,
 			Insecure:         settings.Insecure,
-			Mappings:         unifiMappingViews(settings, unifi.Status{}),
+			Mappings:         unifiMappingViews(settings, routers.Status{}),
 		},
 	}
 	view.DynamicDNS = server.dynamicDNSView(request, console.TimeDisplay)
@@ -117,7 +118,7 @@ func unifiAuthMode(credentials unifi.Credentials) string {
 // unifiMappingViews renders the mapped networks. Host counts come from the last
 // synchronization, so before one has run they are unknown rather than zero and
 // the table says so instead of claiming an empty network.
-func unifiMappingViews(settings config.UniFi, status unifi.Status) []pages.UniFiMappingView {
+func unifiMappingViews(settings config.UniFi, status routers.Status) []pages.UniFiMappingView {
 	hosts := status.HostsByNetwork
 	mappings := make([]pages.UniFiMappingView, 0, len(settings.Networks))
 	for _, network := range settings.Networks {
@@ -136,7 +137,7 @@ func unifiMappingViews(settings config.UniFi, status unifi.Status) []pages.UniFi
 // unifiPreviewName renders a sample fully qualified name so the operator can
 // see the effect of a template before saving it.
 func unifiPreviewName(template, network, zoneName string) string {
-	parsed, err := unifi.ParseTemplate(template)
+	parsed, err := routers.ParseTemplate(template)
 	if err != nil {
 		return ""
 	}
@@ -147,7 +148,7 @@ func unifiPreviewName(template, network, zoneName string) string {
 	return preview
 }
 
-func unifiStatusView(status unifi.Status, display pages.TimeDisplay) pages.UniFiStatusView {
+func unifiStatusView(status routers.Status, display pages.TimeDisplay) pages.UniFiStatusView {
 	view := pages.UniFiStatusView{
 		Running: status.Running, LastError: status.LastError, Hosts: status.Hosts,
 		Added: status.Added, Updated: status.Updated, Removed: status.Removed,
@@ -331,7 +332,7 @@ func unifiSettingsFromWizard(wizard pages.UniFiWizardView, networks []pages.UniF
 	for _, network := range networks {
 		template := network.Template
 		if template == "" {
-			template = unifi.DefaultHostnameTemplate
+			template = routers.DefaultHostnameTemplate
 		}
 		settings.Networks = append(settings.Networks, config.UniFiNetwork{
 			ID: network.ID, Name: network.Name, Zone: normalizeZoneName(network.Zone),
@@ -586,7 +587,7 @@ func unifiConnectionMessage(err error) string {
 
 // unifiWizardNetworks merges what the controller reports with any mapping the
 // operator already saved, so re-running the wizard shows current choices.
-func unifiWizardNetworks(inventory unifi.Inventory, settings config.UniFi, wizard pages.UniFiWizardView) []pages.UniFiWizardNetworkView {
+func unifiWizardNetworks(inventory routers.Inventory, settings config.UniFi, wizard pages.UniFiWizardView) []pages.UniFiWizardNetworkView {
 	counts := inventory.HostCounts()
 	existing := make(map[string]config.UniFiNetwork, len(settings.Networks))
 	for _, network := range settings.Networks {
@@ -597,7 +598,7 @@ func unifiWizardNetworks(inventory unifi.Inventory, settings config.UniFi, wizar
 	for _, network := range inventory.Networks {
 		view := pages.UniFiWizardNetworkView{
 			ID: network.ID, Name: network.Name, Hosts: counts[network.ID],
-			Subnet: unifiSubnetLabel(network.Subnets), Template: unifi.DefaultHostnameTemplate,
+			Subnet: unifiSubnetLabel(network.Subnets), Template: routers.DefaultHostnameTemplate,
 			TTL: 300, Reverse: true,
 		}
 		if mapping, found := existing[network.ID]; found {
@@ -774,7 +775,7 @@ func unifiFormNetworkCount(request *http.Request) int {
 	return count
 }
 
-func unifiPlanView(plan unifi.Plan) pages.UniFiPlanView {
+func unifiPlanView(plan routers.Plan) pages.UniFiPlanView {
 	view := pages.UniFiPlanView{
 		CreatedZones: plan.CreatedZones, Skipped: plan.Skipped, Hosts: plan.Hosts,
 		Added:      unifiPlanRecordViews(plan.Added),
@@ -786,7 +787,7 @@ func unifiPlanView(plan unifi.Plan) pages.UniFiPlanView {
 	return view
 }
 
-func unifiPlanRecordViews(records []unifi.PlanRecord) []pages.UniFiPlanRecordView {
+func unifiPlanRecordViews(records []routers.PlanRecord) []pages.UniFiPlanRecordView {
 	views := make([]pages.UniFiPlanRecordView, 0, len(records))
 	for _, record := range records {
 		name := record.Name

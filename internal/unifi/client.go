@@ -1,3 +1,7 @@
+// Package unifi reads networks, DHCP reservations, and connected clients from
+// a UniFi controller so Sable can publish them as authoritative DNS records.
+// It also reads the controller's own devices, which name hardware in Insights
+// but are never published.
 package unifi
 
 import (
@@ -22,6 +26,7 @@ import (
 	"time"
 
 	"github.com/drudge/sable/internal/outbound"
+	"github.com/drudge/sable/internal/routers"
 )
 
 const (
@@ -158,25 +163,25 @@ func (client *Client) Close() { client.http.CloseIdleConnections() }
 // Inventory reads the networks, reservations, and active clients in one pass.
 // A client is kept from one sync to the next, so each pass may log in once
 // more: the session from the last one may have expired since.
-func (client *Client) Inventory(ctx context.Context) (Inventory, error) {
+func (client *Client) Inventory(ctx context.Context) (routers.Inventory, error) {
 	client.mu.Lock()
 	client.loginAttempt = false
 	client.mu.Unlock()
 	networks, err := client.networks(ctx)
 	if err != nil {
-		return Inventory{}, err
+		return routers.Inventory{}, err
 	}
 	reserved, err := client.reservedHosts(ctx)
 	if err != nil {
-		return Inventory{}, err
+		return routers.Inventory{}, err
 	}
 	active, err := client.activeClients(ctx)
 	if err != nil {
-		return Inventory{}, err
+		return routers.Inventory{}, err
 	}
 	connected := stations(active)
-	hosts := placeHosts(networks, withoutDisplacedReservations(mergeHosts(reserved, activeHosts(active)), connected))
-	return Inventory{Networks: networks, Hosts: hosts, Gear: client.gear(ctx), Stations: placeStations(networks, connected)}, nil
+	hosts := routers.PlaceHosts(networks, routers.WithoutDisplacedReservations(routers.MergeHosts(reserved, activeHosts(active)), connected))
+	return routers.Inventory{Networks: networks, Hosts: hosts, Gear: client.gear(ctx), Stations: routers.PlaceStations(networks, connected)}, nil
 }
 
 type networkPayload struct {
@@ -237,14 +242,14 @@ func (payload networkPayload) identity() (id string, aliases []string) {
 	return id, aliases
 }
 
-func (client *Client) networks(ctx context.Context) ([]Network, error) {
+func (client *Client) networks(ctx context.Context) ([]routers.Network, error) {
 	var payload struct {
 		Data []networkPayload `json:"data"`
 	}
 	if err := client.get(ctx, "rest/networkconf", &payload); err != nil {
 		return nil, fmt.Errorf("read UniFi networks: %w", err)
 	}
-	networks := make([]Network, 0, len(payload.Data))
+	networks := make([]routers.Network, 0, len(payload.Data))
 	for _, entry := range payload.Data {
 		id, aliases := entry.identity()
 		if id == "" || entry.Name == "" {
@@ -253,8 +258,8 @@ func (client *Client) networks(ctx context.Context) ([]Network, error) {
 		if entry.Enabled != nil && !*entry.Enabled {
 			continue
 		}
-		network := Network{
-			ID: id, Aliases: aliases, Name: entry.Name, Slug: SanitizeLabel(entry.Name), Purpose: entry.Purpose,
+		network := routers.Network{
+			ID: id, Aliases: aliases, Name: entry.Name, Slug: routers.SanitizeLabel(entry.Name), Purpose: entry.Purpose,
 			DHCP: entry.DHCPEnabled, DHCPDNS: entry.dns(),
 		}
 		for _, candidate := range []string{entry.Subnet, entry.Subnet6} {
@@ -388,14 +393,14 @@ func (payload clientPayload) networkID() string {
 	return strings.TrimSpace(payload.LastNetworkID)
 }
 
-func (client *Client) reservedHosts(ctx context.Context) ([]Host, error) {
+func (client *Client) reservedHosts(ctx context.Context) ([]routers.Host, error) {
 	var payload struct {
 		Data []clientPayload `json:"data"`
 	}
 	if err := client.get(ctx, "rest/user", &payload); err != nil {
 		return nil, fmt.Errorf("read UniFi reservations: %w", err)
 	}
-	hosts := make([]Host, 0, len(payload.Data))
+	hosts := make([]routers.Host, 0, len(payload.Data))
 	for _, entry := range payload.Data {
 		if !entry.UseFixedIP {
 			continue
@@ -419,8 +424,8 @@ func (client *Client) activeClients(ctx context.Context) ([]clientPayload, error
 }
 
 // activeHosts turns the connected clients with a usable name into hosts.
-func activeHosts(active []clientPayload) []Host {
-	hosts := make([]Host, 0, len(active))
+func activeHosts(active []clientPayload) []routers.Host {
+	hosts := make([]routers.Host, 0, len(active))
 	for _, entry := range active {
 		address := entry.IP
 		if entry.UseFixedIP && entry.FixedIP != "" {
@@ -435,8 +440,8 @@ func activeHosts(active []clientPayload) []Host {
 
 // stations turns every connected client into a station, named or not. A
 // client needs a hardware address and a usable address to be one.
-func stations(active []clientPayload) []Station {
-	found := make([]Station, 0, len(active))
+func stations(active []clientPayload) []routers.Station {
+	found := make([]routers.Station, 0, len(active))
 	for _, entry := range active {
 		mac := strings.ToLower(strings.TrimSpace(entry.MAC))
 		address, err := netip.ParseAddr(strings.TrimSpace(entry.IP))
@@ -447,7 +452,7 @@ func stations(active []clientPayload) []Station {
 		if name == "" {
 			name = strings.TrimSpace(entry.Hostname)
 		}
-		station := Station{
+		station := routers.Station{
 			MAC: mac, Name: name, Address: address.Unmap(), IPv6: publishableIPv6(entry.IPv6Addresses),
 			NetworkID: entry.networkID(), Wired: entry.Wired,
 			Uptime: time.Duration(min(uint64(entry.Uptime), uint64(math.MaxInt64/int64(time.Second)))) * time.Second,
@@ -458,7 +463,7 @@ func stations(active []clientPayload) []Station {
 		}
 		found = append(found, station)
 	}
-	slices.SortFunc(found, func(left, right Station) int { return strings.Compare(left.MAC, right.MAC) })
+	slices.SortFunc(found, func(left, right routers.Station) int { return strings.Compare(left.MAC, right.MAC) })
 	return found
 }
 
@@ -491,14 +496,14 @@ func (payload devicePayload) kind() string {
 // out. It is best effort: a controller that will not list its devices still
 // has clients worth publishing, so a failure here yields no gear rather than
 // failing the whole read.
-func (client *Client) gear(ctx context.Context) []Host {
+func (client *Client) gear(ctx context.Context) []routers.Host {
 	var payload struct {
 		Data []devicePayload `json:"data"`
 	}
 	if err := client.get(ctx, "stat/device", &payload); err != nil {
 		return nil
 	}
-	gear := make([]Host, 0, len(payload.Data))
+	gear := make([]routers.Host, 0, len(payload.Data))
 	for _, entry := range payload.Data {
 		mac := strings.ToLower(strings.TrimSpace(entry.MAC))
 		name := strings.TrimSpace(entry.Name)
@@ -506,24 +511,24 @@ func (client *Client) gear(ctx context.Context) []Host {
 		if mac == "" || name == "" || err != nil || address.IsUnspecified() {
 			continue
 		}
-		gear = append(gear, Host{MAC: mac, Hostname: name, Address: address.Unmap(), Kind: entry.kind()})
+		gear = append(gear, routers.Host{MAC: mac, Hostname: name, Address: address.Unmap(), Kind: entry.kind()})
 	}
 	return gear
 }
 
-func (payload clientPayload) host(rawAddress string, reserved bool) (Host, bool) {
+func (payload clientPayload) host(rawAddress string, reserved bool) (routers.Host, bool) {
 	address, err := netip.ParseAddr(strings.TrimSpace(rawAddress))
 	if err != nil || !address.IsValid() || address.IsUnspecified() {
-		return Host{}, false
+		return routers.Host{}, false
 	}
 	name := strings.TrimSpace(payload.Name)
 	if name == "" {
 		name = strings.TrimSpace(payload.Hostname)
 	}
-	if SanitizeLabel(name) == "" {
-		return Host{}, false
+	if routers.SanitizeLabel(name) == "" {
+		return routers.Host{}, false
 	}
-	host := Host{
+	host := routers.Host{
 		MAC:       strings.ToLower(strings.TrimSpace(payload.MAC)),
 		Hostname:  name,
 		Address:   address.Unmap(),

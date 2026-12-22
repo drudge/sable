@@ -1,4 +1,4 @@
-package unifi
+package routers
 
 import (
 	"net/netip"
@@ -17,7 +17,7 @@ const HostGrace = 30 * time.Minute
 
 // RecentHosts remembers the hosts of earlier syncs so a host that drops out
 // briefly keeps its records. It lives in memory, so a restart starts over
-// from what the controller lists. The zero value is ready to use.
+// from what the router lists. The zero value is ready to use.
 type RecentHosts struct {
 	mu   sync.Mutex
 	seen map[string]recentHost
@@ -28,7 +28,7 @@ type recentHost struct {
 	at   time.Time
 }
 
-// Hold records the hosts the controller lists now and returns them with
+// Hold records the hosts the router lists now and returns them with
 // every host seen within grace that is missing from them. A missing host is
 // dropped at once when another host or a connected client now holds its
 // address, since its name would otherwise point at someone else.

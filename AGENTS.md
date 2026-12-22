@@ -22,6 +22,7 @@ Sable is a DNS server written in Go. One static binary holds the DNS server, the
 | `internal/store` | SQLite and PostgreSQL storage |
 | `internal/insights` | Insights findings, with `devices` and `blocking` analyzers |
 | `internal/alerts`, `internal/cluster`, `internal/unifi`, `internal/dynamicdns`, `internal/update` | The features their names say |
+| `internal/routers` | What Sable reads from a router, whichever router it is: networks, hosts, connected clients, sync plans, naming, and the host grace window. `internal/unifi` fills it from a UniFi controller |
 | `internal/outbound` | HTTP clients for Sable's own outbound calls that resolve names through Sable before the host's resolver |
 | `internal/weekly` | Windows that repeat each week, such as a rule set schedule, and whether one is on at a time |
 | `scripts/demo` | The Vandelay Industries demo: three nodes, a mock UniFi controller, and 30 days of traffic |

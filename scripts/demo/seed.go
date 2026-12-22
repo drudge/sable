@@ -15,8 +15,8 @@ import (
 	blockcompiler "github.com/drudge/sable/internal/blocking"
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/querylog"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/store"
-	"github.com/drudge/sable/internal/unifi"
 )
 
 const (
@@ -543,10 +543,10 @@ func backdateSourceRecording(ctx context.Context, dsn string, since time.Time) e
 func seedUniFiTraffic(ctx context.Context, backing *store.Store) error {
 	for hours := 26; hours >= 1; hours-- {
 		at := demoStarted.Add(-time.Duration(hours) * time.Hour)
-		inventory := unifi.Inventory{}
+		inventory := routers.Inventory{}
 		for _, host := range silentStations {
 			uptime, bytes := stationTraffic(host, at)
-			inventory.Stations = append(inventory.Stations, unifi.Station{
+			inventory.Stations = append(inventory.Stations, routers.Station{
 				MAC: host.MAC, Name: host.Name, Address: netip.MustParseAddr(host.Address), NetworkID: host.NetworkID,
 				Uptime: uptime, Bytes: bytes, LastSeen: at,
 			})

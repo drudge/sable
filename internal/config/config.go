@@ -24,6 +24,7 @@ import (
 	"github.com/drudge/sable/internal/dnsprovider"
 	"github.com/drudge/sable/internal/durationfmt"
 	"github.com/drudge/sable/internal/forwarding"
+	"github.com/drudge/sable/internal/routers"
 	"github.com/drudge/sable/internal/unifi"
 )
 
@@ -1314,7 +1315,7 @@ func (settings UniFi) validate() []error {
 		} else if _, err := dnsname.Normalize(network.Zone); err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("%s.zone: %w", field, err))
 		}
-		template, err := unifi.ParseTemplate(network.HostnameTemplate)
+		template, err := routers.ParseTemplate(network.HostnameTemplate)
 		if err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("%s.hostname_template: %w", field, err))
 			continue
@@ -1743,7 +1744,7 @@ func (configuration *Config) normalizeUniFi() {
 		network.Zone = normalizeDomain(network.Zone)
 		network.HostnameTemplate = strings.TrimSpace(network.HostnameTemplate)
 		if network.HostnameTemplate == "" {
-			network.HostnameTemplate = unifi.DefaultHostnameTemplate
+			network.HostnameTemplate = routers.DefaultHostnameTemplate
 		}
 		if network.TTL == 0 {
 			network.TTL = defaultUniFiRecordTTL
