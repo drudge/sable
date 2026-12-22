@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/drudge/sable/internal/config"
 	"github.com/drudge/sable/internal/opnsense"
+	"github.com/drudge/sable/internal/querylog"
 	"github.com/drudge/sable/internal/zone"
 )
 
@@ -136,5 +138,42 @@ func TestRoutersLeaveEachOthersNamesAlone(t *testing.T) {
 	unifiSync.runOnce(t.Context())
 	if status := unifiSync.Status(); status.Added != 0 || status.Removed != 0 || status.LastError != "" {
 		t.Fatalf("UniFi's second run = %+v", status)
+	}
+}
+
+// With nothing mapped and find_devices on, the sync only tells Insights
+// which hardware is behind each address, labeled as OPNsense's.
+func TestOPNsenseSyncFindsDevicesForInsights(t *testing.T) {
+	editor := &stubZoneEditor{}
+	settings := testFirewallSettings()
+	settings.FindDevices = true
+	configuration := &stubConfiguration{opnsense: settings}
+	syncer := newTestFirewallSyncer(t, configuration, editor, &stubReader{inventory: testInventory()}, testFirewallCredentials(t))
+	var found []querylog.ClientIdentity
+	syncer.identities = func(_ context.Context, identities []querylog.ClientIdentity) error {
+		found = append(found, identities...)
+		return nil
+	}
+
+	syncer.runOnce(t.Context())
+
+	if status := syncer.Status(); status.LastError != "" || status.LastSuccess.IsZero() {
+		t.Fatalf("status = %+v", status)
+	}
+	if editor.updates != 0 {
+		t.Fatalf("a sync that publishes nothing made %d zone updates", editor.updates)
+	}
+	if len(found) == 0 {
+		t.Fatal("the sync recorded no identities")
+	}
+	for _, identity := range found {
+		if identity.Source != zone.SourceOPNsense || identity.MAC == "" {
+			t.Fatalf("identity %+v is not labeled as OPNsense's", identity)
+		}
+	}
+	if !slices.ContainsFunc(found, func(identity querylog.ClientIdentity) bool {
+		return identity.Address == "192.168.1.10" && identity.Hostname == "Printer"
+	}) {
+		t.Fatalf("identities %+v leave out the printer", found)
 	}
 }

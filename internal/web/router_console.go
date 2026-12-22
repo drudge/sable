@@ -654,7 +654,7 @@ func (server *Server) routerWizardZones(writer http.ResponseWriter, request *htt
 		wizard.Step = pages.RouterStepNetworks
 		wizard.Error = "Select at least one " + wizard.Kind.Network + " to synchronize."
 		if wizard.Kind.FindsDevices {
-			wizard.Error = "Select at least one network to synchronize, or use " + wizard.Kind.Name + " only to find devices."
+			wizard.Error = "Select at least one " + wizard.Kind.Network + " to synchronize, or use " + wizard.Kind.Name + " only to find devices."
 		}
 		server.renderWizard(writer, request, http.StatusUnprocessableEntity, wizard)
 		return

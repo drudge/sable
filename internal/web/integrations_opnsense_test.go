@@ -118,8 +118,8 @@ func TestOPNsenseWizardWalksFromConnectionToEnabled(t *testing.T) {
 			t.Errorf("interfaces step does not contain %q", expected)
 		}
 	}
-	if strings.Contains(connect.Body.String(), "find_devices") {
-		t.Error("the OPNsense wizard offers Insights device discovery, which it does not feed yet")
+	if !strings.Contains(connect.Body.String(), "Use OPNsense to find devices") {
+		t.Error("the OPNsense wizard does not offer to find devices for Insights")
 	}
 
 	mapped := url.Values{
@@ -222,5 +222,29 @@ func TestUnknownRouterIsNotFound(t *testing.T) {
 	response := postIntegrations(server, "/ui/integrations/pfsense/sync", url.Values{})
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("unknown router = %d", response.Code)
+	}
+}
+
+func TestOPNsenseWizardCanOnlyFindDevices(t *testing.T) {
+	t.Parallel()
+	controller := &testOPNsenseController{inventory: testUniFiInventory(), plan: routers.Plan{Hosts: 1}}
+	server, configuration := newOPNsenseTestServer(t, controller)
+	form := url.Values{
+		"wizard_step": {"networks"}, "controller_url": {"https://192.168.1.1"},
+		"interval": {"2m"}, "sources_present": {"true"}, "source_reservations": {"true"}, "find_devices": {"true"},
+	}
+	controller.credentials = opnsense.Credentials{Key: "k", Secret: "s"}
+
+	review := postIntegrations(server, "/ui/integrations/opnsense/wizard", form)
+	if review.Code != http.StatusOK || !strings.Contains(review.Body.String(), "Enable Synchronization") {
+		t.Fatalf("interfaces step with only find_devices = %d %s", review.Code, review.Body.String())
+	}
+	form.Set("wizard_step", "review")
+	if response := postIntegrations(server, "/ui/integrations/opnsense/wizard", form); response.Code != http.StatusOK {
+		t.Fatalf("finish = %d %s", response.Code, response.Body.String())
+	}
+	saved := configuration.snapshot.Config.OPNsense
+	if !saved.Enabled || !saved.FindDevices || len(saved.Networks) != 0 || !saved.Runnable() {
+		t.Fatalf("saved %+v", saved)
 	}
 }
