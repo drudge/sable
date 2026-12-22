@@ -33,9 +33,9 @@ Insights reports:
 
 ## Devices
 
-The **Devices** tab lists every device that sent queries in the range. Sable keeps a device's addresses together through the names you give it, UniFi, [Sable's DHCP leases](../configuration.md#dhcp-server), and the server's neighbor table, so a laptop's IPv4 and changing IPv6 addresses count as one device. An address a device gave itself because DHCP hadn't answered yet, such as `169.254.203.47`, is counted with its device when Sable can tie it to a hardware address, and otherwise left out: it's a few seconds of a computer waking up, not a new device. Its lookups stay in the query log.
+The **Devices** tab lists every device that sent queries in the range. Sable keeps a device's addresses together through the names you give it, UniFi or [OPNsense](../configuration.md#integrations-opnsense-host-synchronization), [Sable's DHCP leases](../configuration.md#dhcp-server), and the server's neighbor table, so a laptop's IPv4 and changing IPv6 addresses count as one device. An address a device gave itself because DHCP hadn't answered yet, such as `169.254.203.47`, is counted with its device when Sable can tie it to a hardware address, and otherwise left out: it's a few seconds of a computer waking up, not a new device. Its lookups stay in the query log.
 
-The machine Sable runs on is marked **This server**, and the rest of its cluster **Sable node**. What Sable looks up for itself on a timer, such as its dynamic DNS updates, UniFi sync, and block list downloads, never counts as a check-in.
+The machine Sable runs on is marked **This server**, and the rest of its cluster **Sable node**. What Sable looks up for itself on a timer, such as its dynamic DNS updates, UniFi and OPNsense syncs, and block list downloads, never counts as a check-in.
 
 ![Insights Devices tab listing devices with their type and traffic](../assets/screenshots/insights-devices.png "Each device shows its name, hardware and IP address, and what Sable thinks it is.")
 
@@ -55,7 +55,7 @@ Search the list by name, hardware or IP address, maker, or type. The filters bes
 
 Use the pencil beside the device's name. A name follows the hardware address when Sable knows it, so it survives IP changes.
 
-When a device has more than one name, Sable uses yours first, then the name UniFi reports, then the name on its [DHCP lease](../configuration.md#dhcp-server) (its reservation's name, when the reservation has one), then a [local host override](../configuration.md#local-host-overrides), then reverse DNS. The badge beside the name says which one it is. The dashboard's client rankings use the same order.
+When a device has more than one name, Sable uses yours first, then the name UniFi reports, then the name OPNsense reports, then the name on its [DHCP lease](../configuration.md#dhcp-server) (its reservation's name, when the reservation has one), then a [local host override](../configuration.md#local-host-overrides), then reverse DNS. The badge beside the name says which one it is. The dashboard's client rankings use the same order.
 
 ### What a device is
 
@@ -67,7 +67,7 @@ Devices with a private, randomized hardware address have no maker, so their type
 
 ### Devices that don't use Sable
 
-With [UniFi](unifi.md) connected, Insights compares what UniFi says is online with what asks Sable. A device that UniFi shows connected and passing traffic for the last 24 hours, with no lookup from any of its addresses, doesn't use Sable. It may have DNS set by hand, like a TV with `8.8.8.8` built in, or use a VPN or DNS over HTTPS. Either way, blocking, logging, and Insights can't see it.
+With [UniFi](unifi.md) connected, Insights compares what UniFi says is online with what asks Sable. A device that UniFi shows connected and passing traffic for the last 24 hours, with no lookup from any of its addresses, doesn't use Sable. It may have DNS set by hand, like a TV with `8.8.8.8` built in, or use a VPN or DNS over HTTPS. Either way, blocking, logging, and Insights can't see it. OPNsense reports no traffic counts, so this needs UniFi.
 
 Insights lists every such device in one finding, **Not using Sable**, so a new one can alert. The Devices tab lists them too, under **Not Using Sable**, and each one's drawer says so. Insights also reports a network whose DHCP hands out a DNS server that isn't Sable, such as a guest network handing out `1.1.1.1`.
 
@@ -143,10 +143,10 @@ The bell beside **Settings** shows whether Insights alerts are **On**, **Paused*
 Insights keeps a few things beyond the query log, all in Sable's own database on this server:
 
 - **When each device was first and last seen,** overall and for each name it looked up.
-- **The hardware behind each address,** read once a minute from the server's neighbor table and, when [UniFi](unifi.md) is set up, from the controller. When Sable is the [DHCP server](../configuration.md#dhcp-server), each active lease is recorded too, after it changes and once a minute. With a cluster, the node that leads hands these to the other nodes.
+- **The hardware behind each address,** read once a minute from the server's neighbor table and, when [UniFi](unifi.md) or [OPNsense](../configuration.md#integrations-opnsense-host-synchronization) is set up, from the controller or firewall. When Sable is the [DHCP server](../configuration.md#dhcp-server), each active lease is recorded too, after it changes and once a minute. With a cluster, the node that leads hands these to the other nodes.
 - **The findings you hid or snoozed.**
 
-It does not touch the query log itself (that is **Settings > Logging**), the numbers on the dashboard, the names and types you gave devices, or the records UniFi publishes.
+It does not touch the query log itself (that is **Settings > Logging**), the numbers on the dashboard, the names and types you gave devices, or the records UniFi and OPNsense publish.
 
 ## Turn Insights off
 
@@ -154,7 +154,7 @@ Turn off **Insights** in **Settings > General** to stop all of it. Sable asks on
 
 - Sable stops recording which devices it sees and what hardware they are, and stops looking for findings.
 - Insights leaves the sidebar and the command palette, and the Insights alerts in **Settings > Alerts** fold away.
-- The dashboard names clients only from the names you gave them, local hosts, and reverse DNS. Names from UniFi, DHCP leases, and the neighbor table go away.
+- The dashboard names clients only from the names you gave them, local hosts, and reverse DNS. Names from UniFi, OPNsense, DHCP leases, and the neighbor table go away.
 - The MCP `list_findings` tool says Insights is off.
 - In a cluster, every node follows the primary, and each deletes its own copy when the primary does.
 

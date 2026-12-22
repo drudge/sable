@@ -25,6 +25,7 @@ import (
 const (
 	SourceOperator = "Your name"
 	SourceUniFi    = "UniFi"
+	SourceOPNsense = "OPNsense"
 	SourceDHCP     = "DHCP"
 	SourceLocal    = "Local host"
 	SourceReverse  = "Reverse DNS"
@@ -32,7 +33,10 @@ const (
 
 // Identity sources recorded by the store.
 const (
-	identityUniFi    = "unifi"
+	identityUniFi = "unifi"
+	// identityOPNsense is a host an OPNsense firewall reported, from its
+	// DHCP leases and static mappings.
+	identityOPNsense = "opnsense"
 	identityNeighbor = "neighbor"
 	// identityDHCP is a lease from Sable's own DHCP server, named by its
 	// client's named reservation, else the label it registered in DNS, else
@@ -147,24 +151,26 @@ type DiscoveredName struct {
 
 // GivenNames are the names a device was given rather than discovered: the one
 // the operator set in Sable, then the one its UniFi controller reports, then
-// the one its DHCP lease carries. All follow the device's hardware address, so they hold while its IP addresses
+// the one an OPNsense firewall reports, then the one its DHCP lease carries. All follow the device's hardware address, so they hold while its IP addresses
 // change and outrank any name discovered for one address.
 type GivenNames struct {
 	identities map[string]querylog.ClientIdentity
 	operator   operatorNames
 	unifi      map[string]string
+	opnsense   map[string]string
 	dhcp       map[string]string
 	types      map[string]string
 	guesses    map[string]querylog.ClientIdentity
 }
 
-// NewGivenNames reads the operator's names and the UniFi and DHCP names among
+// NewGivenNames reads the operator's names and the router and DHCP names among
 // the hardware sightings.
 func NewGivenNames(identities []querylog.ClientIdentity, clients []config.Client) GivenNames {
 	return GivenNames{
 		identities: latestIdentities(identities),
 		operator:   newOperatorNames(clients),
 		unifi:      sourceNames(identities, fromUniFi),
+		opnsense:   sourceNames(identities, fromOPNsense),
 		dhcp:       sourceNames(identities, fromDHCP),
 		types:      unifiTypes(identities),
 		guesses:    unifiGuesses(identities),
@@ -296,8 +302,8 @@ func Build(input Input) []Device {
 	return result
 }
 
-// latestIdentities keeps each address's most recent hardware sighting. A UniFi
-// sighting wins a tie so the answer does not depend on the order sightings
+// latestIdentities keeps each address's most recent hardware sighting. A
+// router's sighting wins a tie so the answer does not depend on the order sightings
 // were read in.
 func latestIdentities(identities []querylog.ClientIdentity) map[string]querylog.ClientIdentity {
 	latest := make(map[string]querylog.ClientIdentity, len(identities))
@@ -311,15 +317,15 @@ func latestIdentities(identities []querylog.ClientIdentity) map[string]querylog.
 }
 
 // newerIdentity reports whether candidate is the better sighting of an
-// address than current: the later one, then UniFi's, then the lower hardware
+// address than current: the later one, then a router's, then the lower hardware
 // address, so two sightings at the same moment settle the same way every time
 // rather than by the order the store returned them.
 func newerIdentity(candidate, current querylog.ClientIdentity) bool {
 	if !candidate.LastSeen.Equal(current.LastSeen) {
 		return candidate.LastSeen.After(current.LastSeen)
 	}
-	if fromUniFi(candidate.Source) != fromUniFi(current.Source) {
-		return fromUniFi(candidate.Source)
+	if fromRouter(candidate.Source) != fromRouter(current.Source) {
+		return fromRouter(candidate.Source)
 	}
 	return candidate.MAC < current.MAC
 }
@@ -342,6 +348,13 @@ func AddressesOf(identities []querylog.ClientIdentity, mac string) []string {
 func fromUniFi(source string) bool {
 	return source == identityUniFi || strings.HasPrefix(source, identityUniFiTyped)
 }
+
+// fromOPNsense reports an identity an OPNsense firewall supplied.
+func fromOPNsense(source string) bool { return source == identityOPNsense }
+
+// fromRouter reports an identity a router supplied, which knows the
+// hardware behind an address better than a neighbor table sampled here.
+func fromRouter(source string) bool { return fromUniFi(source) || fromOPNsense(source) }
 
 // unifiGuesses keeps, for each hardware address, the most recent UniFi
 // sighting that suggested a device type.
@@ -490,6 +503,9 @@ func chooseName(device Device, given GivenNames, discovered map[string]Discovere
 	}
 	if name := given.unifi[device.MAC]; name != "" {
 		return name, SourceUniFi, ""
+	}
+	if name := given.opnsense[device.MAC]; name != "" {
+		return name, SourceOPNsense, ""
 	}
 	if name := given.dhcp[device.MAC]; name != "" {
 		return name, SourceDHCP, ""

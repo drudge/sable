@@ -1316,9 +1316,9 @@ templ RouterWizardNetworksStep(wizard RouterWizardView) {
 			@components.Field(components.FieldProps{ID: wizard.Kind.IDFor("interval"), Label: "Sync Interval", Help: "Duration of at least 30s; fixed y, mo, w, and d units are supported.", Input: templ.Attributes{"name": "interval", "value": wizard.Interval, "placeholder": "2m", "required": true}})
 		</div>
 		if wizard.Kind.FindsDevices {
-			<div class="wizard-heading compact"><span>@Icon("sparkles")</span><div><strong>Insights</strong><small>Point out devices that never use Sable for DNS.</small></div></div>
+			<div class="wizard-heading compact"><span>@Icon("sparkles")</span><div><strong>Insights</strong><small>{ ifThen(wizard.Kind.Key == UniFiRouter.Key, "Point out devices that never use Sable for DNS.", "Name devices and keep each one's addresses together.") }</small></div></div>
 			<div class="field-grid two">
-				<label class="field-control checkbox"><input type="checkbox" name="find_devices" value="true" checked?={ wizard.FindDevices }/><span>Use { wizard.Kind.Name } to find devices, even if Sable doesn't publish their names</span><small>With this on, you can skip choosing networks above.</small></label>
+				<label class="field-control checkbox"><input type="checkbox" name="find_devices" value="true" checked?={ wizard.FindDevices }/><span>Use { wizard.Kind.Name } to find devices, even if Sable doesn't publish their names</span><small>With this on, you can skip choosing { wizard.Kind.Network }s above.</small></label>
 			</div>
 		}
 	</section>

@@ -434,3 +434,41 @@ func TestTiedSightingsSettleTheSameWay(t *testing.T) {
 		t.Fatalf("the neighbor table beat UniFi in a tie: %s", got.MAC)
 	}
 }
+
+// OPNsense names a device below UniFi and above a DHCP lease, and its
+// sighting ties an address to hardware the way UniFi's does.
+func TestOPNsenseNamesDevices(t *testing.T) {
+	t.Parallel()
+	identities := []querylog.ClientIdentity{
+		{Address: "10.99.0.50", MAC: "52:54:00:00:10:02", Source: "opnsense", Hostname: "reserved-client", LastSeen: testNow},
+		{Address: "10.99.0.50", MAC: "52:54:00:00:10:02", Source: "dhcp", Hostname: "lease-name", LastSeen: testNow},
+		{Address: "10.99.0.60", MAC: "52:54:00:00:10:03", Source: "opnsense", Hostname: "firewall-name", LastSeen: testNow},
+		{Address: "10.99.0.60", MAC: "52:54:00:00:10:03", Source: "unifi", Hostname: "unifi-name", LastSeen: testNow},
+		// At the same moment, the firewall's word on an address beats the
+		// neighbor table's.
+		{Address: "10.99.0.70", MAC: "aa:00:00:00:00:01", Source: "neighbor", LastSeen: testNow},
+		{Address: "10.99.0.70", MAC: "52:54:00:00:10:04", Source: "opnsense", Hostname: "tv", LastSeen: testNow},
+	}
+	given := NewGivenNames(identities, nil)
+
+	devices := Build(Input{
+		Activity: querylog.ClientActivityReport{Clients: []querylog.ClientActivity{
+			{Client: "10.99.0.50", Queries: 30}, {Client: "10.99.0.60", Queries: 20}, {Client: "10.99.0.70", Queries: 10},
+		}},
+		Identities: identities,
+	})
+	want := []struct{ name, source string }{
+		{"reserved-client", SourceOPNsense}, {"unifi-name", SourceUniFi}, {"tv", SourceOPNsense},
+	}
+	if len(devices) != len(want) {
+		t.Fatalf("devices = %+v", devices)
+	}
+	for index, device := range devices {
+		if device.Name != want[index].name || device.NameSource != want[index].source {
+			t.Errorf("device %d = %q from %q, want %q from %q", index, device.Name, device.NameSource, want[index].name, want[index].source)
+		}
+	}
+	if key := given.Key("10.99.0.70"); key != "mac:52:54:00:00:10:04" {
+		t.Fatalf("10.99.0.70 belongs to %s", key)
+	}
+}

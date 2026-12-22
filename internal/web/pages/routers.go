@@ -50,7 +50,7 @@ var OPNsenseRouter = RouterKind{
 	Device:         "firewall",
 	URLPlaceholder: "https://192.168.1.1", CAPlaceholder: "/etc/sable/opnsense-ca.pem",
 	Reads:          "Sable reads interfaces, DHCP leases and static mappings, and the ARP and NDP tables. It only ever reads.",
-	DefaultTimeout: "30s", Network: "interface",
+	DefaultTimeout: "30s", Network: "interface", FindsDevices: true,
 }
 
 // IDFor names an element of this integration, such as "unifi-card".

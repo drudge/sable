@@ -579,8 +579,10 @@ func (process *process) startIntegrations() {
 	process.unifiSync.notifier = process.handler
 	process.unifiSync.dhcpRole = process.dhcpRole
 	process.runWorker(func(context.Context) { process.unifiSync.Run(process.zoneRefreshContext) })
-	// OPNsense feeds no Insights yet, so it only publishes records.
+	// OPNsense names devices in Insights. It keeps no reading: its leases
+	// carry no traffic counts, so it cannot point out silent devices.
 	process.opnsenseSync = newOPNsenseSyncer(process.configurationManager, process.zoneManager, process.opnsenseCredentials, process.leading, process.logger)
+	process.opnsenseSync.identities = process.deviceAddresses.Record(database.RecordClientIdentities)
 	process.opnsenseSync.notifier = process.handler
 	process.opnsenseSync.dhcpRole = process.dhcpRole
 	process.runWorker(func(context.Context) { process.opnsenseSync.Run(process.zoneRefreshContext) })

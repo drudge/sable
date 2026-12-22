@@ -703,6 +703,15 @@ identifier, such as `lan` or `opt1`, and its name is the interface's
 description. `reservations` publishes static mappings and `active` publishes
 current leases. `timeout` defaults to `30s`.
 
+**Finding devices.** While [Insights](guides/insights.md) is on, every sync
+also ties each address the firewall knows, from leases, static mappings, and
+its ARP and NDP tables, to the device's hardware address and name, so Insights
+names devices after OPNsense and keeps a device's addresses together.
+`find_devices = true`, the wizard's **Use OPNsense to find devices** checkbox,
+runs the sync with no interface mapped: it reads the firewall for Insights and
+writes no records. OPNsense reports no traffic counts, so unlike UniFi it
+can't point out devices that never ask Sable anything.
+
 The API key and secret never appear here; they're sealed in the node's secret
 vault and travel to the other nodes of a cluster the way the UniFi credentials
 do. OPNsense grants API keys by page rather than by action, so no key is truly

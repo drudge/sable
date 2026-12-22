@@ -172,7 +172,7 @@ func SettingsInsightsDialogs() templ.Component {
 			TitleID:     "insights-off-title",
 			Title:       "Turn Off Insights?",
 			Description: "Stop watching the devices on your network",
-			Message:     "Sable stops collecting device data and hides Insights. Dashboard names from UniFi and the neighbor table go away.",
+			Message:     "Sable stops collecting device data and hides Insights. Dashboard names from UniFi, OPNsense, and the neighbor table go away.",
 			Action:      "Turn Off",
 			Form:        templ.Attributes{"data-insights-form": true, "hx-post": "/ui/settings/insights", "hx-target": "#settings-insights", "hx-swap": "outerHTML", "hx-disable": "find button"},
 		}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
