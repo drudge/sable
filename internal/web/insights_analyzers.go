@@ -341,6 +341,9 @@ func ownLookups(configuration config.Config) map[string]bool {
 	if configuration.UniFi.Enabled {
 		add(configuration.UniFi.ControllerURL)
 	}
+	if configuration.OPNsense.Enabled {
+		add(configuration.OPNsense.URL)
+	}
 	for _, list := range configuration.Blocking.Lists {
 		add(list.URL)
 	}

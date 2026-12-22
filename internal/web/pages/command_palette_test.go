@@ -177,8 +177,8 @@ func TestCommandPaletteRendersSearchableEntities(t *testing.T) {
 	for _, expected := range []string{
 		`id="command-zones-title"`, `>Zones</h3>`, `id="command-search-title"`, `>Search actions</h3>`,
 		`id="command-integrations-title"`, `>Integrations</h3>`, `data-command-label="penree.net"`,
-		`data-command-label="Integrations"`, `>Dynamic DNS, UniFi, and single sign-on</small>`,
-		`data-command-keywords="dynamic dns ddns unifi sso oidc"`,
+		`data-command-label="Integrations"`, `>Dynamic DNS, UniFi, OPNsense, and single sign-on</small>`,
+		`data-command-keywords="dynamic dns ddns unifi opnsense sso oidc"`,
 		`data-command-href="/zones/penree.net"`, `>Zone</span>`,
 		`data-command-label="Search in penree.net"`, `data-command-route="/zones/penree.net"`,
 		`data-command-focus="[data-record-search]"`, `data-command-search="true"`,

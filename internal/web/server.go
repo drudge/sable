@@ -126,6 +126,7 @@ type Server struct {
 	cluster              clusterController
 	dynamicDNS           dynamicDNSController
 	unifi                unifiController
+	opnsense             opnsenseController
 	dhcp                 dhcpController
 	certificates         certificateController
 	tsigKeys             tsigController

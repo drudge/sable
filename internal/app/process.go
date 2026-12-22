@@ -709,6 +709,7 @@ func (process *process) newWebServer() error {
 	webServer.SetCertificateController(process.certificateManager)
 	webServer.SetDynamicDNSController(process.dynamicDNS)
 	webServer.SetUniFiController(process.unifiSync)
+	webServer.SetOPNsenseController(process.opnsenseSync)
 	if process.dhcp != nil {
 		webServer.SetDHCPController(process.dhcp)
 	}

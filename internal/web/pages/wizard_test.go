@@ -54,15 +54,15 @@ func TestWizardStepsBackRefusesIllegalMoves(t *testing.T) {
 }
 
 func TestUniFiWizardSkipsZonesOnlyWithoutANetwork(t *testing.T) {
-	empty := UniFiWizardView{}
-	if UniFiWizardSteps.Next(UniFiStepNetworks, empty.SkipsStep) != UniFiStepReview {
+	empty := RouterWizardView{}
+	if RouterWizardSteps.Next(RouterStepNetworks, empty.SkipsStep) != RouterStepReview {
 		t.Error("with no network the zones step must be skipped going forward")
 	}
-	if UniFiWizardSteps.Previous(UniFiStepReview, empty.SkipsStep) != UniFiStepNetworks {
+	if RouterWizardSteps.Previous(RouterStepReview, empty.SkipsStep) != RouterStepNetworks {
 		t.Error("with no network the zones step must be skipped going back")
 	}
-	selected := UniFiWizardView{Selected: []string{"net-lan"}}
-	if UniFiWizardSteps.Next(UniFiStepNetworks, selected.SkipsStep) != UniFiStepZones {
+	selected := RouterWizardView{Selected: []string{"net-lan"}}
+	if RouterWizardSteps.Next(RouterStepNetworks, selected.SkipsStep) != RouterStepZones {
 		t.Error("a selected network must reach the zones step")
 	}
 }
