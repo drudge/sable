@@ -1512,7 +1512,14 @@ API token hashes, and the key that opens every DNSSEC private key, neither is
 implied by `settings.write`, and only Administrator and API Administrator hold
 them by default. See the [backup guide](backup.md). Sable
 refuses any group, status, or deletion change that would
-leave no active administrator. Disabling an account or resetting its password
+leave no active administrator.
+
+`users.write` manages accounts and groups within the holder's own access. A
+holder can't grant a permission, surface, or zone they don't hold themselves,
+whether by editing a group, making one, or putting someone in it. They also
+can't manage an account or group that has access they lack: no password reset,
+group change, profile edit, disable, delete, or token for it. Only someone with
+every grant, such as an Administrator, can manage administrators. Disabling an account or resetting its password
 revokes its active sessions.
 
 API tokens do not carry independent scope strings. A token selects one or more
