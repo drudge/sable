@@ -8,6 +8,19 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.6] - 2026-12-22
+
+### Fixes
+
+- **A router key that was refused no longer replaces the one that works.**
+  Entering a wrong UniFi or OPNsense key in **Edit Setup** showed an error,
+  but saved the bad key anyway, so syncing stopped. Sable now keeps the old
+  key until the controller or firewall accepts the new one.
+- **A cluster's second node explains its UniFi or OPNsense card.** It used to
+  say it was waiting for the first sync forever. It now says the primary
+  syncs and this node receives its records through replication.
+- Sync errors on the UniFi and OPNsense cards now start with a capital letter.
+
 ## [1.11.0-beta.5] - 2026-12-22
 
 This beta adds OPNsense as a source of device names, alongside UniFi.
