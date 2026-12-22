@@ -20,6 +20,7 @@ const {chromium} = playwright;
     const dialog = page.getByRole('dialog', {name: 'Edit Scope'}).filter({visible: true});
     await dialog.waitFor();
     await dialog.getByLabel('Range End').fill('203.0.113.5');
+    await dialog.getByLabel('Router', {exact: true}).fill('nope');
     // The operator opens Advanced Options and scrolls down the form to Save.
     await dialog.getByText('Advanced Options').click();
     const scrolled = await dialog.evaluate(element => {
@@ -32,7 +33,15 @@ const {chromium} = playwright;
 
     const notice = dialog.locator('.dhcp-form-notice [role="alert"]');
     await notice.waitFor();
-    console.log(`refused: ${(await notice.textContent()).trim()}`);
+    console.log(`refused: ${(await notice.innerText()).trim()}`);
+    // Two fields were refused, so the message has two lines and shows both.
+    const message = await notice.locator('.notification-copy > p').evaluate(element => {
+      const style = getComputedStyle(element);
+      return {lines: element.textContent.split('\n').length, whiteSpace: style.whiteSpace, shown: Math.round(element.getBoundingClientRect().height / parseFloat(style.lineHeight))};
+    });
+    assert.equal(message.lines, 2, 'the refused save names both problems');
+    assert.equal(message.whiteSpace, 'pre-line');
+    assert.ok(message.shown >= 2, 'each problem starts on its own line');
     // Wait for the scroll to settle, then the whole card must sit inside the
     // dialog's visible area: none of it cut off by the dialog's top edge.
     let last = -1, still = 0;
