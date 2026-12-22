@@ -318,9 +318,13 @@ func Race(ctx context.Context) error {
 	return run(ctx, nil, "go", "test", "-race", "./...")
 }
 
-// Vet runs Go's static analyzer.
+// Vet runs Go's static analyzer and staticcheck, which also catches dead
+// code and deprecated APIs. Its checks are set in staticcheck.conf.
 func Vet(ctx context.Context) error {
-	return run(ctx, nil, "go", "vet", "./...")
+	if err := run(ctx, nil, "go", "vet", "./..."); err != nil {
+		return err
+	}
+	return run(ctx, nil, "go", "tool", "staticcheck", "./...")
 }
 
 // Verify checks generated source, Mage helpers, application tests, the

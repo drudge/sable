@@ -39,7 +39,7 @@ Use the mage targets. They set `GOEXPERIMENT=jsonv2`, so set it yourself when yo
 | `go tool mage build` | Builds `bin/sable` |
 | `go tool mage generate` | Regenerates templ components and third-party notices |
 | `go tool templ generate -path internal/web/pages` | Regenerates templ components only |
-| `go tool mage verify` | Checks generated files, runs every test, and runs `go vet` |
+| `go tool mage verify` | Checks generated files, runs every test, and runs `go vet` and staticcheck (`staticcheck.conf`) |
 | `go tool mage race` | Runs the tests with the race detector |
 | `go tool mage bench` | Runs the DNS, storage, and blocking benchmarks |
 | `go tool mage devDemo` | Runs the Vandelay demo with hot reload; open http://localhost:5381 |

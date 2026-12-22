@@ -173,11 +173,12 @@ func parseJSONWebKey(entry jsonWebKey) (publicKey, error) {
 		if err != nil {
 			return publicKey{}, err
 		}
-		key := &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
-		// ECDH rejects a point that is not on the curve or is the identity.
-		// Verifying against an off-curve point is undefined, so the key is
-		// refused here rather than reaching crypto/ecdsa.
-		if _, err := key.ECDH(); err != nil {
+		// Parsing rejects a point that is not on the curve or is the
+		// identity. Verifying against an off-curve point is undefined, so
+		// the key is refused here rather than reaching crypto/ecdsa.
+		point := append(append([]byte{4}, x...), y...)
+		key, err := ecdsa.ParseUncompressedPublicKey(curve, point)
+		if err != nil {
 			return publicKey{}, fmt.Errorf("%w: EC point is not on %s", ErrInvalidToken, entry.Curve)
 		}
 		return publicKey{id: entry.KeyID, keyType: "EC", material: key}, nil
@@ -210,7 +211,7 @@ func decodeBigInt(value string) (*big.Int, error) {
 // decodeCoordinate insists on the exact width the curve defines. A short or
 // long coordinate means the key was not encoded the way the JWK spec requires,
 // and silently left-padding it would accept a malformed key.
-func decodeCoordinate(value string, size int) (*big.Int, error) {
+func decodeCoordinate(value string, size int) ([]byte, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil {
 		return nil, fmt.Errorf("%w: EC coordinate is not base64url", ErrInvalidToken)
@@ -218,5 +219,5 @@ func decodeCoordinate(value string, size int) (*big.Int, error) {
 	if len(raw) != size {
 		return nil, fmt.Errorf("%w: EC coordinate is %d bytes, expected %d", ErrInvalidToken, len(raw), size)
 	}
-	return new(big.Int).SetBytes(raw), nil
+	return raw, nil
 }
