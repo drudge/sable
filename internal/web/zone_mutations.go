@@ -597,5 +597,9 @@ func recordSourceEditable(record zonemodel.Record) error {
 	if record.Source == "" {
 		return nil
 	}
-	return fmt.Errorf("this record is published by %s synchronization; change it in Integrations or in UniFi", zoneRecordSourceLabel(record.Source))
+	label := zonemodel.SourceLabel(record.Source)
+	if zonemodel.IsRouterSource(record.Source) {
+		return fmt.Errorf("this record is published by %s synchronization; change it in Integrations or in %s", label, label)
+	}
+	return fmt.Errorf("this record is published by %s synchronization; change it in Integrations", label)
 }

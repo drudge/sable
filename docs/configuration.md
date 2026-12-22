@@ -666,6 +666,66 @@ Three failed syncs in a row send a problem [alert](#alerts) of the
 `integrations` type, with the last error and the time of the last good sync.
 It clears once a sync works.
 
+## Integrations: OPNsense host synchronization
+
+Sable can publish the devices an OPNsense firewall hands addresses to as
+authoritative A, AAAA, and PTR records, the same way it does for UniFi. It
+reads the firewall's interfaces, its DHCP leases and static mappings from
+Dnsmasq (the default since OPNsense 26.1) or Kea, and its ARP and NDP tables,
+which tell it which devices are still there and which IPv6 addresses they use.
+It only ever reads: every request is a `GET`.
+
+Set it up from **Integrations → OPNsense** in the console. What lands in
+`sable.toml` looks like this:
+
+```toml
+[opnsense]
+enabled = true
+url = "https://192.168.1.1"
+interval = "2m"
+sources = ["reservations", "active"]
+tls_ca_file = ""
+tls_insecure = false
+
+[[opnsense.networks]]
+id = "opt1"
+name = "IoT"
+zone = "clients.example.net"
+hostname_template = "{{host}}.{{network}}.{{zone}}"
+ttl = 300
+reverse = true
+enabled = true
+```
+
+The section works like `[unifi]` above, key for key, with `url` in place of
+`controller_url` and `site`. A network's `id` is the OPNsense interface
+identifier, such as `lan` or `opt1`, and its name is the interface's
+description. `reservations` publishes static mappings and `active` publishes
+current leases. `timeout` defaults to `30s`.
+
+The API key and secret never appear here; they're sealed in the node's secret
+vault and travel to the other nodes of a cluster the way the UniFi credentials
+do. OPNsense grants API keys by page rather than by action, so no key is truly
+read-only. Give the key's user only these privileges:
+
+- Status: Interfaces
+- Services: Dnsmasq DNS/DHCP: Settings
+- Services: DHCP: Kea(v4)
+- Interfaces: Neighbors: Automatic discovery
+- Diagnostics: ARP Table
+- Diagnostics: NDP Table
+- Lobby: Dashboard
+
+Records are marked with the source `opnsense`, and as with UniFi only those
+records are ever changed. When UniFi and OPNsense both know a device, whichever
+published its name first keeps it, and the other lists the name as skipped. A
+reservation in Sable's own DHCP server outranks both, and both outrank one of
+its leases.
+
+The section stays out of `sable.toml` until OPNsense is set up, because a node
+from before it rejects the key. Upgrade every node in a cluster before you set
+it up.
+
 ## DHCP server
 
 Sable can hand out IPv4 addresses (DHCPv4, RFC 2131) and register each lease's

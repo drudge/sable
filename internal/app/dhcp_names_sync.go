@@ -27,8 +27,8 @@ const (
 // zones. It writes only when the wanted set changed, so a renewal never
 // publishes a revision.
 type dhcpNamer struct {
-	configuration unifiConfiguration
-	zones         unifiZoneEditor
+	configuration routerConfiguration
+	zones         routerZoneEditor
 	leases        func(context.Context) ([]store.DHCPLease, error)
 	writable      func() bool
 	// role is the node's cluster role for DHCP (dhcpClusterRole). Nil means
@@ -40,9 +40,9 @@ type dhcpNamer struct {
 	// notifier tells a changed zone's secondaries to fetch it (RFC 1996).
 	// Nil skips it.
 	notifier zoneNotifier
-	// kick asks the UniFi sync to run now (unifiSyncer.SyncNow). The namer
-	// calls it when the names reservations publish change, so the sync
-	// yields or takes back those names at once. Nil skips it.
+	// kick asks the router syncs to run now (routerSyncer.SyncNow). The namer
+	// calls it when the names reservations publish change, so the syncs
+	// yield or take back those names at once. Nil skips it.
 	kick func()
 	// reserved is the last reconcile's dhcpReservedNames; nil before the
 	// first.
@@ -55,7 +55,7 @@ type dhcpNamer struct {
 	wake                   chan struct{}
 }
 
-func newDHCPNamer(configuration unifiConfiguration, zones unifiZoneEditor, leases func(context.Context) ([]store.DHCPLease, error), writable func() bool, logger *slog.Logger) *dhcpNamer {
+func newDHCPNamer(configuration routerConfiguration, zones routerZoneEditor, leases func(context.Context) ([]store.DHCPLease, error), writable func() bool, logger *slog.Logger) *dhcpNamer {
 	return &dhcpNamer{
 		configuration: configuration, zones: zones, leases: leases, writable: writable,
 		logger: logger.With("component", "dhcp-names"), now: time.Now,
@@ -159,9 +159,9 @@ func (namer *dhcpNamer) reconcile(ctx context.Context) {
 	})
 }
 
-// kickOnReservedChange runs the UniFi sync when the reserved names changed
-// since the last reconcile. The first reconcile only records them: the sync
-// runs on its own at start.
+// kickOnReservedChange runs the router syncs when the reserved names changed
+// since the last reconcile. The first reconcile only records them: the syncs
+// run on their own at start.
 func (namer *dhcpNamer) kickOnReservedChange(settings config.DHCP) {
 	reserved := dhcpReservedNames(settings)
 	first := namer.reserved == nil

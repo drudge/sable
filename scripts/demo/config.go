@@ -57,7 +57,7 @@ func unifiFixture(controllerURL string) config.UniFi {
 		if network.Zone == "" {
 			continue
 		}
-		settings.Networks = append(settings.Networks, config.UniFiNetwork{
+		settings.Networks = append(settings.Networks, config.RouterNetwork{
 			ID:               network.ID,
 			Name:             network.Name,
 			Zone:             network.Zone,

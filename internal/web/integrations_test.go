@@ -715,7 +715,7 @@ func TestUniFiPauseAndResume(t *testing.T) {
 	candidate := configuration.snapshot.Config
 	candidate.UniFi.Enabled = true
 	candidate.UniFi.ControllerURL = "https://192.168.1.1"
-	candidate.UniFi.Networks = []config.UniFiNetwork{{
+	candidate.UniFi.Networks = []config.RouterNetwork{{
 		ID: "net-lan", Name: "Default", Zone: "clients.example.test",
 		HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 	}}
@@ -1022,7 +1022,7 @@ func TestUniFiRemoveResetsEverything(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
 			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
@@ -1086,7 +1086,7 @@ func TestUniFiStatusReflectsRunningSynchronization(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
 			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
@@ -1133,7 +1133,7 @@ func TestUniFiMappingTableMarksMissingNetworks(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{
+		Networks: []config.RouterNetwork{
 			{ID: "net-lan", Name: "Default", Zone: "clients.example.test", HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Enabled: true},
 			{ID: "net-gone", Name: "Removed", Zone: "clients.example.test", HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Enabled: true},
 		},
@@ -1163,7 +1163,7 @@ func TestUniFiMappingTableCountsHostsPerNetwork(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{
+		Networks: []config.RouterNetwork{
 			{
 				ID: "net-lan", Name: "Default", Zone: "clients.example.test",
 				HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
@@ -1213,7 +1213,7 @@ func TestUniFiStatusPollRefreshesTheMappingTable(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
 			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},
@@ -1239,7 +1239,7 @@ func TestUniFiCardOffersRemove(t *testing.T) {
 	candidate.UniFi = config.UniFi{
 		Enabled: true, ControllerURL: "https://192.168.1.1", Site: "default",
 		Interval: config.Duration{Duration: 2 * time.Minute}, Sources: []string{"active"},
-		Networks: []config.UniFiNetwork{{
+		Networks: []config.RouterNetwork{{
 			ID: "net-lan", Name: "Default", Zone: "clients.example.test",
 			HostnameTemplate: routers.DefaultHostnameTemplate, TTL: 300, Reverse: true, Enabled: true,
 		}},

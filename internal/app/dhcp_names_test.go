@@ -135,7 +135,7 @@ func TestDHCPNamesWithoutReverse(t *testing.T) {
 }
 
 // One test per collision pair, in the order hand-authored record,
-// reservation, UniFi record, lease.
+// reservation, router record (UniFi or OPNsense), lease.
 func TestDHCPNamesCollisionOrder(t *testing.T) {
 	handAuthored := func(owner string) zone.Record {
 		return zone.Record{Name: owner, Type: "A", Value: "10.9.0.2", TTL: 300}
@@ -159,6 +159,9 @@ func TestDHCPNamesCollisionOrder(t *testing.T) {
 		{"UniFi beats lease", []zone.Record{fromUniFi("laptop")},
 			[]store.DHCPLease{namesTestLease("10.9.0.100", "02:00:00:00:00:01", "laptop", namesTestTime)},
 			[]string{"laptop A 10.9.0.3 unifi", "printer A 10.9.0.10 dhcp"}},
+		{"OPNsense beats lease", []zone.Record{{Name: "laptop", Type: "A", Value: "10.9.0.4", TTL: 300, Source: zone.SourceOPNsense}},
+			[]store.DHCPLease{namesTestLease("10.9.0.100", "02:00:00:00:00:01", "laptop", namesTestTime)},
+			[]string{"laptop A 10.9.0.4 opnsense", "printer A 10.9.0.10 dhcp"}},
 		{"reservation beats lease", nil,
 			[]store.DHCPLease{namesTestLease("10.9.0.100", "02:00:00:00:00:01", "printer", namesTestTime)},
 			[]string{"printer A 10.9.0.10 dhcp"}},

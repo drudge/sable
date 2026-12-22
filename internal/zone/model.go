@@ -126,6 +126,9 @@ type Record struct {
 // SourceUniFi marks records maintained by the UniFi host synchronizer.
 const SourceUniFi = "unifi"
 
+// SourceOPNsense marks records maintained by the OPNsense host synchronizer.
+const SourceOPNsense = "opnsense"
+
 // SourceDHCP marks the A and PTR records the DHCP server publishes for its
 // reservations and leases.
 const SourceDHCP = "dhcp"
@@ -134,6 +137,29 @@ const SourceDHCP = "dhcp"
 // are replaced wholesale on every reconciliation, so nothing else may claim
 // this source.
 const SourceAlias = "alias"
+
+// IsRouterSource reports whether source belongs to a router synchronizer.
+// Routers rank equally: whichever publishes a name first keeps it.
+func IsRouterSource(source string) bool {
+	return source == SourceUniFi || source == SourceOPNsense
+}
+
+// SourceLabel names the integration that owns a record, for messages and the
+// zone editor. Hand-authored records have no label.
+func SourceLabel(source string) string {
+	switch source {
+	case SourceUniFi:
+		return "UniFi"
+	case SourceOPNsense:
+		return "OPNsense"
+	case SourceAlias:
+		return "Alias"
+	case SourceDHCP:
+		return "DHCP"
+	default:
+		return source
+	}
+}
 
 // RecordID returns the compact, deterministic identifier used by control-plane
 // URLs. TTL and presentation metadata are intentionally excluded so those
