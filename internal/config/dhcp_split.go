@@ -15,12 +15,14 @@ func SplitDHCPRange(start, end string, nodes []string) ([]DHCPRange, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The bounds read back as plain IPv4 even when they came in mapped.
+	whole := DHCPRange{Start: dhcpIPv4(uint64(first)).String(), End: dhcpIPv4(uint64(last)).String()}
 	if len(nodes) == 0 {
-		return []DHCPRange{{Start: start, End: end}}, nil
+		return []DHCPRange{whole}, nil
 	}
 	size := uint64(last) - uint64(first) + 1
 	if size < uint64(len(nodes)) {
-		return nil, fmt.Errorf("range %s-%s has %d addresses; it needs one for each of the %d nodes", start, end, size, len(nodes))
+		return nil, fmt.Errorf("range %s-%s has %d addresses; it needs one for each of the %d nodes", whole.Start, whole.End, size, len(nodes))
 	}
 	share, extra := size/uint64(len(nodes)), size%uint64(len(nodes))
 	ranges := make([]DHCPRange, 0, len(nodes))
@@ -45,18 +47,22 @@ func DHCPRangeSize(start, end string) (uint64, error) {
 	return uint64(last) - uint64(first) + 1, nil
 }
 
-// dhcpRangeBounds parses an IPv4 range whose start is before its end.
+// dhcpRangeBounds parses an IPv4 range whose start is before its end. It reads
+// an IPv4-mapped IPv6 address (RFC 4291, section 2.5.5.2) as the IPv4 address
+// it holds, as canonicalAddress does.
 func dhcpRangeBounds(start, end string) (uint32, uint32, error) {
 	first, err := netip.ParseAddr(start)
+	first = first.Unmap()
 	if err != nil || !first.Is4() {
 		return 0, 0, fmt.Errorf("range start %q is not an IPv4 address", start)
 	}
 	last, err := netip.ParseAddr(end)
+	last = last.Unmap()
 	if err != nil || !last.Is4() {
 		return 0, 0, fmt.Errorf("range end %q is not an IPv4 address", end)
 	}
 	if last.Less(first) {
-		return 0, 0, fmt.Errorf("range %s-%s ends before it starts", start, end)
+		return 0, 0, fmt.Errorf("range %s-%s ends before it starts", first, last)
 	}
 	firstBytes, lastBytes := first.As4(), last.As4()
 	return binary.BigEndian.Uint32(firstBytes[:]), binary.BigEndian.Uint32(lastBytes[:]), nil
