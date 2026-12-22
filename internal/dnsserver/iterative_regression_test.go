@@ -494,3 +494,38 @@ func TestIterativeResolverStopsAtNameServersThatNameEachOther(t *testing.T) {
 		t.Fatalf("%d goroutines at once, want the name-server lookups to stop at the circle", got)
 	}
 }
+
+// AT&T's GSLB for sentitlement2.gslb.mobile.att.net answers an HTTPS query
+// with an empty NOERROR that has no SOA and no name servers. Every server for
+// the zone says the same, so it is the zone's NODATA, not a failure, and an
+// iPhone asking for HTTPS records should not get SERVFAIL for it.
+func TestIterativeResolverTakesABareEmptyReplyAsNoData(t *testing.T) {
+	t.Parallel()
+	runtime := recursiveTestRuntime(t)
+	runtime.delegations.set("gslb.example", []string{"192.0.2.3:53", "192.0.2.4:53"}, 300, time.Now())
+	handler := NewHandler(runtime)
+	defer handler.Close()
+	var queries atomic.Int32
+	handler.upstreamExchange = func(_ context.Context, request *dns.Msg, endpoint string, _ time.Duration) (*dns.Msg, error) {
+		queries.Add(1)
+		question := request.Question[0]
+		if question.Name == "app.gslb.example." && question.Qtype == dns.TypeHTTPS {
+			response := new(dns.Msg)
+			response.SetReply(request)
+			return response, nil
+		}
+		return nil, fmt.Errorf("unexpected iterative query %s/%s to %s", question.Name, dns.TypeToString[question.Qtype], endpoint)
+	}
+	request := new(dns.Msg)
+	request.SetQuestion("app.gslb.example.", dns.TypeHTTPS)
+	response, err := handler.resolveNetworkWithinTimeout(request, runtime, nil)
+	if err != nil {
+		t.Fatalf("bare empty reply failed the lookup: %v", err)
+	}
+	if response.Rcode != dns.RcodeSuccess || len(response.Answer) != 0 {
+		t.Fatalf("response = %s with %d answers, want NOERROR with none", dns.RcodeToString[response.Rcode], len(response.Answer))
+	}
+	if got := queries.Load(); got != 2 {
+		t.Fatalf("sent %d queries, want 2: the zone's other server is asked before the reply is believed", got)
+	}
+}

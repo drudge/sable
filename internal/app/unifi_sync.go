@@ -86,6 +86,10 @@ type unifiSyncer struct {
 	controllerMu      sync.Mutex
 	controller        unifiInventoryReader
 	controllerOptions unifi.Options
+
+	// recent keeps a host's records through a short absence from the
+	// controller's client list (unifi.HostGrace).
+	recent unifi.RecentHosts
 }
 
 func newUniFiSyncer(
@@ -369,6 +373,11 @@ func (syncer *unifiSyncer) synchronize(ctx context.Context, settings config.UniF
 		if err := syncer.reading(ctx, inventory, syncer.now()); err != nil {
 			syncer.logger.Warn("record UniFi reading", "error", err)
 		}
+	}
+	// A preview shows what the controller lists right now and leaves the
+	// remembered hosts alone.
+	if !preview {
+		inventory.Hosts = syncer.recent.Hold(inventory.Hosts, inventory.Stations, syncer.now(), unifi.HostGrace)
 	}
 	desired, skipped, err := desiredUniFiRecords(settings, inventory)
 	if err != nil {
