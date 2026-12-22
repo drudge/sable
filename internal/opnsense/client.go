@@ -70,9 +70,6 @@ type Options struct {
 	InsecureSkipVerify bool
 	// Timeout limits each request. Zero means DefaultRequestTimeout.
 	Timeout time.Duration
-	// Now reads the clock, so tests can judge lease expiry. Nil means
-	// time.Now.
-	Now func() time.Time
 }
 
 // Client reads inventory from an OPNsense firewall.
@@ -80,7 +77,8 @@ type Client struct {
 	baseURL     *url.URL
 	credentials Credentials
 	http        *http.Client
-	now         func() time.Time
+	// now reads the clock, to judge lease expiry. Tests replace it.
+	now func() time.Time
 }
 
 // New builds a client. It fails fast on an unusable URL, missing credentials,
@@ -115,14 +113,10 @@ func New(options Options) (*Client, error) {
 	if timeout <= 0 {
 		timeout = DefaultRequestTimeout
 	}
-	now := options.Now
-	if now == nil {
-		now = time.Now
-	}
 	return &Client{
 		baseURL:     &url.URL{Scheme: parsed.Scheme, Host: parsed.Host},
 		credentials: options.Credentials,
-		now:         now,
+		now:         time.Now,
 		http: &http.Client{
 			Timeout: timeout,
 			// The key rides in the Authorization header, which must not

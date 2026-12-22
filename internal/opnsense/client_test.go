@@ -61,10 +61,11 @@ func (routes firewall) serve(t *testing.T) *httptest.Server {
 func (routes firewall) client(t *testing.T, credentials Credentials) *Client {
 	t.Helper()
 	server := routes.serve(t)
-	client, err := New(Options{URL: server.URL, Credentials: credentials, InsecureSkipVerify: true, Now: func() time.Time { return captured }})
+	client, err := New(Options{URL: server.URL, Credentials: credentials, InsecureSkipVerify: true})
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.now = func() time.Time { return captured }
 	t.Cleanup(client.Close)
 	return client
 }
