@@ -460,6 +460,15 @@ func (walk *iterativeWalk) minimize(ctx context.Context, name string) error {
 				// No delegation here, only more of the same zone.
 				runtime.recordWalked(candidate, walk.closestZone, noCutTTL(response))
 			case response.Authoritative && apexAt(response, candidate):
+				// Some servers, such as qq.com's for captcha.qcloud.com, give
+				// a child zone's NS records as their own answer with their
+				// zone's NS records as the authority, though the child is
+				// served elsewhere. Remembering them as the child's servers
+				// would make their next referral to it look like one upward,
+				// so ask the full question and let that refer us instead.
+				if referral && !inZone(zone, candidate) {
+					return nil
+				}
 				// The servers answer for the zone below themselves, as the
 				// uk servers do for co.uk. Remembering that saves asking
 				// again for every name under it.
