@@ -24,8 +24,9 @@ type RecentHosts struct {
 }
 
 // recentHost is a host as it was last listed. Its IPv6 addresses have a clock
-// of their own, because a reservation stays listed while its device is away
-// but only a connected device reports them.
+// of their own, because the router can list a host without them: a reservation
+// stays listed while its device is away, and a poll can leave them out for a
+// connected device.
 type recentHost struct {
 	host   Host
 	at     time.Time
@@ -35,9 +36,9 @@ type recentHost struct {
 // Hold records the hosts the router lists now and returns them with
 // every host seen within grace that is missing from them. A missing host is
 // dropped at once when another host or a connected client now holds its
-// address, since its name would otherwise point at someone else. A reserved
-// host listed without IPv6 addresses keeps the ones seen within grace on the
-// same terms, unless its reservation moved to another address.
+// address, since its name would otherwise point at someone else. A host listed
+// without IPv6 addresses keeps the ones seen within grace on the same terms,
+// unless its IPv4 address changed.
 func (recent *RecentHosts) Hold(hosts []Host, stations []Station, now time.Time, grace time.Duration) []Host {
 	recent.mu.Lock()
 	defer recent.mu.Unlock()
@@ -54,7 +55,7 @@ func (recent *RecentHosts) Hold(hosts []Host, stations []Station, now time.Time,
 		taken[host.Address] = true
 		entry := recentHost{host: host, at: now, ipv6At: now}
 		previous, found := recent.seen[key]
-		if found && host.Reserved && len(host.IPv6) == 0 && previous.host.Address == host.Address {
+		if found && len(host.IPv6) == 0 && previous.host.Address == host.Address {
 			entry.host.IPv6, entry.ipv6At = previous.heldIPv6(key, owners, now, grace), previous.ipv6At
 			held[index].IPv6 = entry.host.IPv6
 		}
