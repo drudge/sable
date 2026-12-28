@@ -64,7 +64,26 @@ var (
 // reservedNAS is a reserved host, with the IPv6 addresses only the connected
 // client list reports.
 func reservedNAS(addresses ...netip.Addr) Host {
-	return Host{MAC: "aa:bb:cc:00:00:10", Hostname: "nas", Address: netip.MustParseAddr("10.0.7.10"), IPv6: addresses, Reserved: true}
+	host := leasedNAS(addresses...)
+	host.Reserved = true
+	return host
+}
+
+// leasedNAS is the same host without a reservation.
+func leasedNAS(addresses ...netip.Addr) Host {
+	return Host{MAC: "aa:bb:cc:00:00:10", Hostname: "nas", Address: netip.MustParseAddr("10.0.7.10"), IPv6: addresses}
+}
+
+// forEachNAS runs a test against the reserved host and the leased one, since
+// both keep their IPv6 addresses on the same terms.
+func forEachNAS(t *testing.T, test func(t *testing.T, nas func(...netip.Addr) Host)) {
+	t.Helper()
+	for name, nas := range map[string]func(...netip.Addr) Host{"reservation": reservedNAS, "lease": leasedNAS} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t, nas)
+		})
+	}
 }
 
 // holdOne syncs one listed host and returns the IPv6 addresses it came back
@@ -78,94 +97,87 @@ func holdOne(t *testing.T, recent *RecentHosts, host Host, after time.Duration) 
 	return held[0].IPv6
 }
 
-func TestRecentHostsKeepsAReservedHostsIPv6ThroughAShortAbsence(t *testing.T) {
+func TestRecentHostsKeepsIPv6ThroughOmittedAddresses(t *testing.T) {
 	t.Parallel()
 
-	var recent RecentHosts
-	holdOne(t, &recent, reservedNAS(nasIPv6), 0)
-	// Every sync during the absence lists the reservation without IPv6. That
-	// must not restart the clock.
-	for minutes := 2; minutes < 30; minutes += 2 {
-		if got := holdOne(t, &recent, reservedNAS(), time.Duration(minutes)*time.Minute); !slices.Equal(got, []netip.Addr{nasIPv6}) {
-			t.Fatalf("after %d minutes IPv6 = %v, want it kept", minutes, got)
+	forEachNAS(t, func(t *testing.T, nas func(...netip.Addr) Host) {
+		var recent RecentHosts
+		holdOne(t, &recent, nas(nasIPv6), 0)
+		// Every later sync lists the host without IPv6. That must not restart
+		// the clock.
+		for minutes := 2; minutes < 30; minutes += 2 {
+			if got := holdOne(t, &recent, nas(), time.Duration(minutes)*time.Minute); !slices.Equal(got, []netip.Addr{nasIPv6}) {
+				t.Fatalf("after %d minutes IPv6 = %v, want it kept", minutes, got)
+			}
 		}
-	}
-	if got := holdOne(t, &recent, reservedNAS(), HostGrace); len(got) != 0 {
-		t.Fatalf("after the grace period IPv6 = %v, want none", got)
-	}
+		if got := holdOne(t, &recent, nas(), HostGrace); len(got) != 0 {
+			t.Fatalf("after the grace period IPv6 = %v, want none", got)
+		}
+	})
 }
 
 func TestRecentHostsRestartsTheIPv6ClockWhenAHostReturns(t *testing.T) {
 	t.Parallel()
 
-	var recent RecentHosts
-	holdOne(t, &recent, reservedNAS(nasIPv6), 0)
-	holdOne(t, &recent, reservedNAS(), 10*time.Minute)
-	holdOne(t, &recent, reservedNAS(nasIPv6), 20*time.Minute)
-	if got := holdOne(t, &recent, reservedNAS(), 49*time.Minute); len(got) != 1 {
-		t.Fatalf("29 minutes after it was last seen IPv6 = %v, want it kept", got)
-	}
+	forEachNAS(t, func(t *testing.T, nas func(...netip.Addr) Host) {
+		var recent RecentHosts
+		holdOne(t, &recent, nas(nasIPv6), 0)
+		holdOne(t, &recent, nas(), 10*time.Minute)
+		holdOne(t, &recent, nas(nasIPv6), 20*time.Minute)
+		if got := holdOne(t, &recent, nas(), 49*time.Minute); len(got) != 1 {
+			t.Fatalf("29 minutes after it was last seen IPv6 = %v, want it kept", got)
+		}
+	})
 }
 
 func TestRecentHostsReplacesIPv6AtOnce(t *testing.T) {
 	t.Parallel()
 
-	rotated := netip.MustParseAddr("2001:db8:0:2::10")
-	var recent RecentHosts
-	holdOne(t, &recent, reservedNAS(nasIPv6), 0)
-	if got := holdOne(t, &recent, reservedNAS(rotated), time.Minute); !slices.Equal(got, []netip.Addr{rotated}) {
-		t.Fatalf("IPv6 = %v, want only the new address", got)
-	}
+	forEachNAS(t, func(t *testing.T, nas func(...netip.Addr) Host) {
+		rotated := netip.MustParseAddr("2001:db8:0:2::10")
+		var recent RecentHosts
+		holdOne(t, &recent, nas(nasIPv6), 0)
+		if got := holdOne(t, &recent, nas(rotated), time.Minute); !slices.Equal(got, []netip.Addr{rotated}) {
+			t.Fatalf("IPv6 = %v, want only the new address", got)
+		}
 
-	moved := reservedNAS()
-	moved.Address = netip.MustParseAddr("10.0.7.11")
-	if got := holdOne(t, &recent, moved, 2*time.Minute); len(got) != 0 {
-		t.Fatalf("IPv6 after the reservation moved = %v, want none", got)
-	}
-}
-
-// A lease is listed only while its client is connected, so one without IPv6
-// really has none.
-func TestRecentHostsDoesNotHoldIPv6ForAConnectedLease(t *testing.T) {
-	t.Parallel()
-
-	lease := reservedNAS(nasIPv6)
-	lease.Reserved = false
-	var recent RecentHosts
-	holdOne(t, &recent, lease, 0)
-	lease.IPv6 = nil
-	if got := holdOne(t, &recent, lease, time.Minute); len(got) != 0 {
-		t.Fatalf("IPv6 = %v, want none", got)
-	}
+		moved := nas()
+		moved.Address = netip.MustParseAddr("10.0.7.11")
+		if got := holdOne(t, &recent, moved, 2*time.Minute); len(got) != 0 {
+			t.Fatalf("IPv6 after the host moved = %v, want none", got)
+		}
+	})
 }
 
 func TestRecentHostsGivesUpIPv6AnotherDeviceHolds(t *testing.T) {
 	t.Parallel()
 
-	kept := netip.MustParseAddr("2001:db8:0:1::11")
-	other := Host{MAC: "aa:bb:cc:00:00:20", Hostname: "tablet", Address: netip.MustParseAddr("10.0.7.20"), IPv6: []netip.Addr{nasIPv6}}
-	station := Station{MAC: other.MAC, Address: other.Address, IPv6: other.IPv6}
-	for name, sync := range map[string]struct {
-		hosts    []Host
-		stations []Station
-	}{
-		"listed host":       {[]Host{reservedNAS(), other}, nil},
-		"unnamed client":    {[]Host{reservedNAS()}, []Station{station}},
-		"while itself away": {[]Host{other}, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			var recent RecentHosts
-			holdOne(t, &recent, reservedNAS(nasIPv6, kept), 0)
-			recent.Hold(sync.hosts, sync.stations, graceStart.Add(time.Minute), HostGrace)
-			// The other device leaving does not hand the address back.
-			for _, host := range recent.Hold([]Host{reservedNAS()}, nil, graceStart.Add(2*time.Minute), HostGrace) {
-				if host.Hostname == "nas" && !slices.Equal(host.IPv6, []netip.Addr{kept}) {
-					t.Fatalf("IPv6 = %v, want only %v", host.IPv6, kept)
+	forEachNAS(t, func(t *testing.T, nas func(...netip.Addr) Host) {
+		kept := netip.MustParseAddr("2001:db8:0:1::11")
+		other := Host{MAC: "aa:bb:cc:00:00:20", Hostname: "tablet", Address: netip.MustParseAddr("10.0.7.20"), IPv6: []netip.Addr{nasIPv6}}
+		station := Station{MAC: other.MAC, Address: other.Address, IPv6: other.IPv6}
+		for name, sync := range map[string]struct {
+			hosts    []Host
+			stations []Station
+		}{
+			"listed host":       {[]Host{nas(), other}, nil},
+			"unnamed client":    {[]Host{nas()}, []Station{station}},
+			"while itself away": {[]Host{other}, nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				var recent RecentHosts
+				holdOne(t, &recent, nas(nasIPv6, kept), 0)
+				recent.Hold(sync.hosts, sync.stations, graceStart.Add(time.Minute), HostGrace)
+				// The other device leaving does not hand the address back.
+				for _, host := range recent.Hold([]Host{nas()}, nil, graceStart.Add(2*time.Minute), HostGrace) {
+					if host.Hostname == "nas" && !slices.Equal(host.IPv6, []netip.Addr{kept}) {
+						t.Fatalf("IPv6 = %v, want only %v", host.IPv6, kept)
+					}
 				}
-			}
-		})
-	}
+			})
+		}
+	})
 }
 
 // A reservation deleted during an absence holds the host for a fresh grace

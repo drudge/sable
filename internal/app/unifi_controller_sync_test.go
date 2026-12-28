@@ -17,8 +17,14 @@ const (
 		{"mac":"aa:bb:cc:00:00:01","name":"NAS","ip":"192.168.1.10","use_fixedip":true,"fixed_ip":"192.168.1.10","network_id":"net-lan","ipv6_addresses":["2001:db8:0:1::10"]},
 		{"mac":"aa:bb:cc:00:00:02","name":"Phone","ip":"192.168.1.50","network_id":"net-lan","ipv6_addresses":["2001:db8:0:1::50"]}
 	]}`
+	phoneWithoutIPv6 = `{"meta":{"rc":"ok"},"data":[
+		{"mac":"aa:bb:cc:00:00:01","name":"NAS","ip":"192.168.1.10","use_fixedip":true,"fixed_ip":"192.168.1.10","network_id":"net-lan","ipv6_addresses":["2001:db8:0:1::10"]},
+		{"mac":"aa:bb:cc:00:00:02","name":"Phone","ip":"192.168.1.50","network_id":"net-lan"}
+	]}`
 	noClientsConnected = `{"meta":{"rc":"ok"},"data":[]}`
 	reverseIPv6Zone    = "1.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa"
+	nasIPv6PTR         = "0.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0"
+	phoneIPv6PTR       = "0.5.0.0.0.0.0.0.0.0.0.0.0.0.0.0"
 )
 
 // controllerSync runs the real UniFi client against a stand-in controller with
@@ -81,9 +87,22 @@ func (fixture *controllerSync) connect(t *testing.T) []zone.Zone {
 	forward, reverse := fixture.editor.zone(t, "clients.example.net"), fixture.editor.zone(t, reverseIPv6Zone)
 	recordValue(t, forward, "nas.default", "A")
 	recordValue(t, forward, "phone.default", "A")
-	recordValue(t, reverse, "0.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0", "PTR")
-	recordValue(t, reverse, "0.5.0.0.0.0.0.0.0.0.0.0.0.0.0.0", "PTR")
+	recordValue(t, reverse, nasIPv6PTR, "PTR")
+	recordValue(t, reverse, phoneIPv6PTR, "PTR")
 	return zones
+}
+
+// keepsZones runs a sync that must succeed without changing any zone. The
+// records include each zone's SOA, so an equal set means no serial moved
+// either.
+func (fixture *controllerSync) keepsZones(t *testing.T, before []zone.Zone, after time.Duration, body string) {
+	t.Helper()
+	if zones := fixture.sync(t, after, http.StatusOK, body); !reflect.DeepEqual(before, zones) {
+		t.Fatalf("after %v: zones changed:\n%+v\n%+v", after, before, zones)
+	}
+	if status := fixture.Status(); status.LastError != "" {
+		t.Fatalf("after %v: sync reported %q", after, status.LastError)
+	}
 }
 
 func TestUniFiSyncKeepsZonesThroughAShortDropout(t *testing.T) {
@@ -91,22 +110,31 @@ func TestUniFiSyncKeepsZonesThroughAShortDropout(t *testing.T) {
 
 	fixture := newControllerSync(t)
 	before := fixture.connect(t)
-	for _, step := range []struct {
-		name  string
-		after time.Duration
-		body  string
-	}{
-		{"both clients gone", 2 * time.Minute, noClientsConnected},
-		{"both clients back", 4 * time.Minute, bothClientsConnected},
-	} {
-		// The records include each zone's SOA, so an equal set means no
-		// serial moved either.
-		if after := fixture.sync(t, step.after, http.StatusOK, step.body); !reflect.DeepEqual(before, after) {
-			t.Fatalf("%s: zones changed:\n%+v\n%+v", step.name, before, after)
-		}
-		if status := fixture.Status(); status.LastError != "" {
-			t.Fatalf("%s: sync reported %q", step.name, status.LastError)
-		}
+	fixture.keepsZones(t, before, 2*time.Minute, noClientsConnected)
+	fixture.keepsZones(t, before, 4*time.Minute, bothClientsConnected)
+}
+
+// The controller sometimes lists a connected client without the IPv6
+// addresses it reported a poll earlier.
+func TestUniFiSyncKeepsLeaseIPv6PTRThroughOmittedAddresses(t *testing.T) {
+	t.Parallel()
+
+	fixture := newControllerSync(t)
+	before := fixture.connect(t)
+	fixture.keepsZones(t, before, 2*time.Minute, phoneWithoutIPv6)
+	fixture.keepsZones(t, before, 4*time.Minute, bothClientsConnected)
+	fixture.keepsZones(t, before, 33*time.Minute, phoneWithoutIPv6)
+
+	// Thirty minutes after the addresses were last reported, only they go.
+	fixture.sync(t, 34*time.Minute, http.StatusOK, phoneWithoutIPv6)
+	if status := fixture.Status(); status.LastError != "" {
+		t.Fatalf("sync after the grace period reported %q", status.LastError)
+	}
+	reverse := fixture.editor.zone(t, reverseIPv6Zone)
+	recordValue(t, fixture.editor.zone(t, "clients.example.net"), "phone.default", "A")
+	recordValue(t, reverse, nasIPv6PTR, "PTR")
+	if hasRecord(reverse, phoneIPv6PTR, "PTR") {
+		t.Fatalf("the phone's IPv6 PTR outlived the grace period: %+v", reverse.Records)
 	}
 }
 
