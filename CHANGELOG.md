@@ -8,6 +8,36 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0-beta.7] - 2026-12-28
+
+### Upgrading from 1.11.0-beta.6
+
+- **Check your PostgreSQL connection if it uses `sslmode=verify-ca`.** With no
+  root certificate configured, Sable now also checks that the server's
+  certificate matches its host name, and won't connect if it doesn't. To keep
+  checking only the issuer, point `sslrootcert` at your CA's certificate.
+
+### Fixes
+
+- **Some names failed to resolve in recursive mode.** With QNAME Minimization
+  on, as it is by default, Sable could mistake a parent zone's servers for the
+  child's and give up. It now follows the delegation to the child. (RFC 9156)
+- **Domains signed with an unusual kind of RSA key failed DNSSEC validation.**
+  Sable treated signatures from keys with a large public exponent as bogus.
+  It now verifies them. (RFC 3110)
+- **A failed UniFi read could remove DNS records.** A controller can report an
+  error, or leave out its list, in a reply that otherwise looks successful,
+  and Sable read that as no devices. The sync now fails and every record stays.
+- **Devices lost their IPv6 reverse DNS records when a router briefly left out
+  their addresses.** Reserved devices and leases from UniFi and OPNsense now
+  keep those PTR records for 30 minutes after the router last reported the
+  addresses, unless another device takes them.
+
+### Under the hood
+
+- Updated the PostgreSQL driver for security fixes (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+
 ## [1.11.0-beta.6] - 2026-12-22
 
 ### Fixes
