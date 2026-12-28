@@ -243,14 +243,12 @@ func (payload networkPayload) identity() (id string, aliases []string) {
 }
 
 func (client *Client) networks(ctx context.Context) ([]routers.Network, error) {
-	var payload struct {
-		Data []networkPayload `json:"data"`
-	}
-	if err := client.get(ctx, "rest/networkconf", &payload); err != nil {
+	entries, err := list[networkPayload](ctx, client, "rest/networkconf")
+	if err != nil {
 		return nil, fmt.Errorf("read UniFi networks: %w", err)
 	}
-	networks := make([]routers.Network, 0, len(payload.Data))
-	for _, entry := range payload.Data {
+	networks := make([]routers.Network, 0, len(entries))
+	for _, entry := range entries {
 		id, aliases := entry.identity()
 		if id == "" || entry.Name == "" {
 			continue
@@ -394,14 +392,12 @@ func (payload clientPayload) networkID() string {
 }
 
 func (client *Client) reservedHosts(ctx context.Context) ([]routers.Host, error) {
-	var payload struct {
-		Data []clientPayload `json:"data"`
-	}
-	if err := client.get(ctx, "rest/user", &payload); err != nil {
+	entries, err := list[clientPayload](ctx, client, "rest/user")
+	if err != nil {
 		return nil, fmt.Errorf("read UniFi reservations: %w", err)
 	}
-	hosts := make([]routers.Host, 0, len(payload.Data))
-	for _, entry := range payload.Data {
+	hosts := make([]routers.Host, 0, len(entries))
+	for _, entry := range entries {
 		if !entry.UseFixedIP {
 			continue
 		}
@@ -414,13 +410,11 @@ func (client *Client) reservedHosts(ctx context.Context) ([]routers.Host, error)
 
 // activeClients reads the clients connected right now.
 func (client *Client) activeClients(ctx context.Context) ([]clientPayload, error) {
-	var payload struct {
-		Data []clientPayload `json:"data"`
-	}
-	if err := client.get(ctx, "stat/sta", &payload); err != nil {
+	active, err := list[clientPayload](ctx, client, "stat/sta")
+	if err != nil {
 		return nil, fmt.Errorf("read UniFi clients: %w", err)
 	}
-	return payload.Data, nil
+	return active, nil
 }
 
 // activeHosts turns the connected clients with a usable name into hosts.
@@ -564,6 +558,30 @@ func publishableIPv6(values []string) []netip.Addr {
 		return nil
 	}
 	return addresses
+}
+
+// list reads an endpoint whose answer decides which records are published. The
+// controller can report a failure in the body of a 200 response, and reading
+// that as an empty list would retire every host, so only a response that
+// carries a list, empty or not, counts as one.
+func list[T any](ctx context.Context, client *Client, endpoint string) ([]T, error) {
+	var payload struct {
+		Meta struct {
+			// ResultCode is nil when the controller leaves it out.
+			ResultCode *string `json:"rc"`
+		} `json:"meta"`
+		Data []T `json:"data"`
+	}
+	if err := client.get(ctx, endpoint, &payload); err != nil {
+		return nil, err
+	}
+	if code := payload.Meta.ResultCode; code != nil && !strings.EqualFold(*code, "ok") {
+		return nil, fmt.Errorf("controller reported a failure for %s", endpoint)
+	}
+	if payload.Data == nil {
+		return nil, fmt.Errorf("controller response for %s has no data", endpoint)
+	}
+	return payload.Data, nil
 }
 
 // get calls a Network application endpoint, authenticating with the API key
