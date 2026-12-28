@@ -574,3 +574,78 @@ func TestInventoryKeepsLegacyNetworkIDsFromNetwork11(t *testing.T) {
 		t.Fatalf("host counts = %v, want one host on each network under its legacy ID", counts)
 	}
 }
+
+// serveInventory answers like fixtureHandler, except that one endpoint returns
+// the given status and body.
+func serveInventory(t *testing.T, endpoint string, status int, body string) *Client {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /proxy/network/api/s/default/"+endpoint, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(status)
+		_, _ = writer.Write([]byte(body))
+	})
+	mux.Handle("/", fixtureHandler(t, func(*http.Request) bool { return true }))
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	return newTestClient(t, server, Credentials{APIKey: "secret-key"})
+}
+
+// A failed or partial read must never pass for a controller with nothing on
+// it, because the sync would then retire the records of every missing host.
+func TestInventoryRejectsFailedReads(t *testing.T) {
+	t.Parallel()
+
+	failures := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"server error", http.StatusInternalServerError, `{"meta":{"rc":"ok"},"data":[]}`},
+		{"empty body", http.StatusOK, ``},
+		{"truncated", http.StatusOK, activeFixture[:len(activeFixture)/2]},
+		{"not JSON", http.StatusOK, `<html>starting up</html>`},
+		{"error envelope", http.StatusOK, `{"meta":{"rc":"error","msg":"api.err.ServerBusy"},"data":[]}`},
+		{"empty result code", http.StatusOK, `{"meta":{"rc":""},"data":[]}`},
+		{"empty object", http.StatusOK, `{}`},
+		{"missing data", http.StatusOK, `{"meta":{"rc":"ok"}}`},
+		{"null data", http.StatusOK, `{"meta":{"rc":"ok"},"data":null}`},
+	}
+	for _, endpoint := range []string{"rest/networkconf", "rest/user", "stat/sta"} {
+		for _, failure := range failures {
+			t.Run(endpoint+" "+failure.name, func(t *testing.T) {
+				t.Parallel()
+				inventory, err := serveInventory(t, endpoint, failure.status, failure.body).Inventory(t.Context())
+				if err == nil {
+					t.Fatalf("Inventory = %+v, want an error", inventory)
+				}
+				if !strings.Contains(err.Error(), endpoint) {
+					t.Fatalf("error %q does not name %s", err, endpoint)
+				}
+			})
+		}
+	}
+}
+
+func TestInventoryAcceptsEmptyLists(t *testing.T) {
+	t.Parallel()
+
+	for _, endpoint := range []string{"rest/networkconf", "rest/user", "stat/sta"} {
+		for _, body := range []string{`{"data":[]}`, `{"meta":{"rc":"ok"},"data":[]}`, `{"meta":{"rc":"OK"},"data":[]}`} {
+			if _, err := serveInventory(t, endpoint, http.StatusOK, body).Inventory(t.Context()); err != nil {
+				t.Errorf("%s answering %s: %v", endpoint, body, err)
+			}
+		}
+	}
+}
+
+func TestInventoryIgnoresAFailedGearEnvelope(t *testing.T) {
+	t.Parallel()
+
+	inventory, err := serveInventory(t, "stat/device", http.StatusOK, `{"meta":{"rc":"error"}}`).Inventory(t.Context())
+	if err != nil {
+		t.Fatalf("Inventory: %v", err)
+	}
+	if len(inventory.Gear) != 0 || len(inventory.Hosts) != 2 {
+		t.Fatalf("gear = %+v, hosts = %d; want no gear and both hosts", inventory.Gear, len(inventory.Hosts))
+	}
+}
