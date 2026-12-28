@@ -389,6 +389,123 @@ func TestIterativeResolverAsksPastALameServer(t *testing.T) {
 	}
 }
 
+// ns1.qq.com to ns4.qq.com, which delegate captcha.qcloud.com and
+// captcha.gtimg.com to other servers, answer an NS query for either with the
+// child's NS records as an authoritative answer and their own zone's NS
+// records as the authority. Taking that for the child's apex remembered the
+// parent's servers as the child's, so their next, proper referral looked like
+// one upward, and every name below failed until the entry expired (sable#771).
+func TestIterativeResolverFollowsADelegationItsParentAnswersFor(t *testing.T) {
+	t.Parallel()
+	const parentServer, childServer, targetServer = "192.0.2.2:53", "192.0.2.3:53", "192.0.2.4:53"
+	const childNameServer, target = "ns-os1.qq.com.", "captcha.cdn.example."
+	nameServer := func(zone, host string) dns.RR {
+		return &dns.NS{Hdr: dns.RR_Header{Name: zone, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 86400}, Ns: host}
+	}
+	for _, test := range []struct {
+		name, parent, child string
+	}{
+		{"ca.turing.captcha.qcloud.com.", "qcloud.com.", "captcha.qcloud.com."},
+		{"global.turing.captcha.gtimg.com.", "gtimg.com.", "captcha.gtimg.com."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			runtime := recursiveTestRuntime(t)
+			runtime.delegations.set(test.parent, []string{parentServer}, 300, time.Now())
+			runtime.delegations.set("qq.com", []string{parentServer}, 300, time.Now())
+			runtime.delegations.set("cdn.example", []string{targetServer}, 300, time.Now())
+			handler := NewHandler(runtime)
+			defer handler.Close()
+			handler.upstreamExchange = func(_ context.Context, request *dns.Msg, endpoint string, _ time.Duration) (*dns.Msg, error) {
+				question := request.Question[0]
+				inChild := dns.IsSubDomain(test.child, question.Name)
+				switch {
+				case endpoint == "udp://"+parentServer && inChild && question.Qtype == dns.TypeNS:
+					response := new(dns.Msg)
+					response.SetReply(request)
+					response.Authoritative = true
+					response.Answer = []dns.RR{nameServer(test.child, childNameServer)}
+					response.Ns = []dns.RR{nameServer(test.parent, "ns1.qq.com.")}
+					return response, nil
+				case endpoint == "udp://"+parentServer && inChild:
+					return referralResponse(request, test.child, childNameServer, "192.0.2.3"), nil
+				case endpoint == "udp://"+parentServer && question.Name == childNameServer && question.Qtype == dns.TypeA:
+					return addressResponse(request, "192.0.2.3"), nil
+				case endpoint == "udp://"+parentServer && question.Name == childNameServer:
+					return noDataResponse(request, "qq.com."), nil
+				case endpoint == "udp://"+childServer && question.Name == test.name && question.Qtype == dns.TypeA:
+					response := new(dns.Msg)
+					response.SetReply(request)
+					response.Authoritative = true
+					response.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: test.name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: target}}
+					return response, nil
+				case endpoint == "udp://"+childServer && inChild:
+					return noDataResponse(request, test.child), nil
+				case endpoint == "udp://"+targetServer && question.Name == target && question.Qtype == dns.TypeA:
+					return addressResponse(request, "192.0.2.44"), nil
+				}
+				return nil, fmt.Errorf("unexpected iterative query %s/%s to %s", question.Name, dns.TypeToString[question.Qtype], endpoint)
+			}
+			// The first lookup learns the delegation, and the second starts
+			// from what it remembered.
+			for lookup := range 2 {
+				request := new(dns.Msg)
+				request.SetQuestion(test.name, dns.TypeA)
+				response, err := handler.resolveNetworkWithinTimeout(request, runtime, nil)
+				if err != nil {
+					t.Fatalf("lookup %d: %v", lookup+1, err)
+				}
+				if len(response.Answer) != 2 || response.Answer[0].Header().Rrtype != dns.TypeCNAME || response.Answer[1].Header().Rrtype != dns.TypeA {
+					t.Fatalf("lookup %d: answer = %v, want the CNAME and its A record", lookup+1, response.Answer)
+				}
+				if zone, servers, _ := runtime.delegations.get(test.name, time.Now()); dns.Fqdn(zone) != test.child || !slices.Equal(servers, []string{childServer}) {
+					t.Fatalf("lookup %d: delegation = %s %v, want %s at its own server %s", lookup+1, zone, servers, test.child, childServer)
+				}
+			}
+		})
+	}
+}
+
+// A server that does hold the child zone may list the child's own NS records
+// as the authority too. That is still the child's apex, and remembering it
+// saves asking again.
+func TestIterativeResolverRemembersAnApexThatNamesItselfAsTheAuthority(t *testing.T) {
+	t.Parallel()
+	const server = "192.0.2.2:53"
+	runtime := recursiveTestRuntime(t)
+	runtime.delegations.set("uk", []string{server}, 300, time.Now())
+	handler := NewHandler(runtime)
+	defer handler.Close()
+	var apexAsked atomic.Int32
+	handler.upstreamExchange = func(_ context.Context, request *dns.Msg, endpoint string, _ time.Duration) (*dns.Msg, error) {
+		question := request.Question[0]
+		switch {
+		case endpoint == "udp://"+server && question.Name == "co.uk." && question.Qtype == dns.TypeNS:
+			apexAsked.Add(1)
+			response := referralResponse(request, "co.uk.", "nsa.nic.uk.", "")
+			response.Authoritative = true
+			response.Answer = slices.Clone(response.Ns)
+			return response, nil
+		case endpoint == "udp://"+server && question.Qtype == dns.TypeA:
+			return addressResponse(request, "192.0.2.44"), nil
+		}
+		return nil, fmt.Errorf("unexpected iterative query %s/%s to %s", question.Name, dns.TypeToString[question.Qtype], endpoint)
+	}
+	for _, name := range []string{"example.co.uk.", "other.co.uk."} {
+		request := new(dns.Msg)
+		request.SetQuestion(name, dns.TypeA)
+		if response, err := handler.resolveNetworkWithinTimeout(request, runtime, nil); err != nil || len(response.Answer) != 1 {
+			t.Fatalf("resolveNetwork(%s) = %v, %v", name, response, err)
+		}
+	}
+	if got := apexAsked.Load(); got != 1 {
+		t.Fatalf("co.uk's own NS records were asked for %d times, want once", got)
+	}
+	if zone, servers, _ := runtime.delegations.get("third.co.uk", time.Now()); zone != "co.uk" || !slices.Equal(servers, []string{server}) {
+		t.Fatalf("closest known zone for a third name = %q at %v, want co.uk at the uk servers", zone, servers)
+	}
+}
+
 func TestInZone(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
