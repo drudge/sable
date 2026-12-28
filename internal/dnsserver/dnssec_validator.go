@@ -386,7 +386,7 @@ signatures:
 				failures = append(failures, errSignatureBudget)
 				break signatures
 			}
-			if err := signature.Verify(key, rrset); err == nil {
+			if err := verifyRRSIG(signature, key, rrset); err == nil {
 				return validationSecure, signature, nil
 			} else {
 				failures = append(failures, err)
@@ -589,7 +589,7 @@ func (validator *dnssecValidator) verifyWithKeys(ctx context.Context, rrset []dn
 			if checks++; checks > maximumRRSetSignatureChecks || !spendSignatureCheck(ctx) {
 				return errors.Join(append(failures, errSignatureBudget)...)
 			}
-			if err := signature.Verify(key, rrset); err == nil {
+			if err := verifyRRSIG(signature, key, rrset); err == nil {
 				return nil
 			} else {
 				failures = append(failures, err)
