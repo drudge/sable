@@ -341,3 +341,56 @@ func TestDNSSECValidatorStillChecksResponseProofAfterOptOutWildcard(t *testing.T
 	response.Answer = []dns.RR{expandedCNAME, cnameSig}
 	requireBogus(t, validator, response, query)
 }
+
+// Asking .com for the DS of an unsigned name gets NODATA with the apex's NSEC3
+// as closest encloser and an opt-out NSEC3 covering the next closer name. RFC
+// 5155 section 8.6 accepts that for DS, and section 9.2 makes it insecure.
+func TestDNSSECValidatorDSNoDataOptOut(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	validator, parent, _, query := proofTestChain(t, now)
+	soa := validatorSOA("demo.")
+	apex := validatorNSEC3(dns.HashName("demo.", dns.SHA1, 0, ""), strings.Repeat("V", 32), "demo.", dns.TypeNS, dns.TypeSOA, dns.TypeRRSIG, dns.TypeDNSKEY)
+	apex.Flags = 0
+	// .com sets the opt-out flag on its apex NSEC3 too.
+	optOutApex := dns.Copy(apex).(*dns.NSEC3)
+	optOutApex.Flags = 1
+	optOut := wideNSEC3(t, "demo.", "unsigned.demo.")
+	closed := dns.Copy(optOut).(*dns.NSEC3)
+	closed.Flags = 0
+	signedChild := validatorNSEC3(dns.HashName("secure.demo.", dns.SHA1, 0, ""), strings.Repeat("V", 32), "demo.", dns.TypeNS, dns.TypeDS, dns.TypeRRSIG)
+
+	for _, test := range []struct {
+		name     string
+		question string
+		qtype    uint16
+		proof    []*dns.NSEC3
+		insecure bool
+	}{
+		{"unsigned child", "unsigned.demo.", dns.TypeDS, []*dns.NSEC3{apex, optOut}, true},
+		{"apex with the opt-out flag", "unsigned.demo.", dns.TypeDS, []*dns.NSEC3{optOutApex, optOut}, true},
+		{"name below the unsigned child", "sub.unsigned.demo.", dns.TypeDS, []*dns.NSEC3{apex, optOut}, true},
+		{"covering record without opt-out", "unsigned.demo.", dns.TypeDS, []*dns.NSEC3{apex, closed}, false},
+		{"no closest encloser", "unsigned.demo.", dns.TypeDS, []*dns.NSEC3{optOut}, false},
+		{"A instead of DS", "unsigned.demo.", dns.TypeA, []*dns.NSEC3{apex, optOut}, false},
+		{"AAAA instead of DS", "unsigned.demo.", dns.TypeAAAA, []*dns.NSEC3{apex, optOut}, false},
+		{"signed child's own record", "secure.demo.", dns.TypeDS, []*dns.NSEC3{apex, signedChild}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			signed := []signedRecord{{soa, parent}}
+			for _, record := range test.proof {
+				signed = append(signed, signedRecord{record, parent})
+			}
+			response := signedDenial(t, now, test.question, test.qtype, dns.RcodeSuccess, signed...)
+			if !test.insecure {
+				requireBogus(t, validator, response, query)
+				return
+			}
+			state, err := validator.validate(context.Background(), response, response.Question[0], query)
+			if err != nil || state != validationInsecure {
+				t.Fatalf("validate() = %v, %v; want insecure", state, err)
+			}
+		})
+	}
+}
