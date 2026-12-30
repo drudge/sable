@@ -80,8 +80,8 @@ keep search engines and YouTube in their family-friendly modes.
 
 - Some names failed to resolve in recursive mode with QNAME Minimization on.
   (RFC 9156)
-- DS lookups for unsigned names in signed zones that use opt-out returned
-  SERVFAIL. (RFC 5155)
+- DS lookups for unsigned names under opt-out zones such as `.com` and `.org`
+  returned SERVFAIL. (RFC 5155)
 - Domains signed with RSA keys that have a large public exponent failed DNSSEC
   validation. (RFC 3110)
 - Some empty replies failed instead of returning no records. (RFC 2308)
