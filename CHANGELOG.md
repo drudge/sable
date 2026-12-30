@@ -47,11 +47,12 @@ keep search engines and YouTube in their family-friendly modes.
 ### SafeSearch and YouTube Restricted Mode per rule set
 
 - **A rule set can restrict an app instead of blocking it.** In its **Apps**
-  list (formerly **Blocked Apps**), set Google, Bing and DuckDuckGo to
-  **SafeSearch** or YouTube to **Restricted Mode**. See the
+  list (formerly **Blocked Apps**), Google, Bing and DuckDuckGo start on
+  **SafeSearch**, and YouTube can be switched to **Restricted**. See the
   [blocking guide](https://github.com/drudge/sable/blob/main/docs/guides/blocking.md).
-- **The query log and Check Domain show what happened.** A rewritten lookup
-  reads **Restricted by rule set**, with the rule set and the mode.
+- **The query log and Check a Domain show what happened.** The query log
+  marks a rewritten lookup **Restricted by rule set**, and both name the rule
+  set and the mode.
 
 ### Faster answers from the cache
 
