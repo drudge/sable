@@ -56,11 +56,11 @@ keep search engines and YouTube in their family-friendly modes.
 
 ### Faster answers from the cache
 
-- **Serve-stale is on by default.** When a refresh fails or takes longer than
-  **Max Wait** (1.8 seconds by default), Sable answers from the expired entry
-  and lets the refresh finish in the background. Entries stay usable for
-  three days after they expire. Upgraded nodes may need it turned on; see
-  above. (RFC 8767)
+- **Serve-stale is on by default.** When a refresh gets no reply or takes
+  longer than **Max Wait** (1.8 seconds by default), Sable answers from the
+  expired entry and lets a slow refresh finish in the background. Entries
+  stay usable for three days after they expire. Upgraded nodes may need it
+  turned on; see above. (RFC 8767)
 - **Set Max Wait to 0 for optimistic answers.** Under **Settings → Cache**,
   `0` answers from an expired entry at once and refreshes it in the
   background.
