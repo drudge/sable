@@ -102,8 +102,9 @@ keep search engines and YouTube in their family-friendly modes.
 
 ### Under the hood
 
-- Updated quic-go (0.67.0) and the PostgreSQL driver (5.14.0) for security
-  fixes (GHSA-w722-7wvf-5whx, GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- Updated quic-go (0.67.0).
+- Updated the PostgreSQL driver (5.14.0) for security fixes
+  (GHSA-w722-7wvf-5whx, GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
 
 ## [1.11.0-beta.7] - 2026-12-28
 
