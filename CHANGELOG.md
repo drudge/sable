@@ -22,8 +22,10 @@ keep search engines and YouTube in their family-friendly modes.
 - **Upgrade every cluster node before using the new settings.** Older nodes
   reject `[opnsense]`, `restricted_apps`, a `cache_stale_max_wait` of `0`, and
   the `uefi_file`, `uefi_arm64_file` and `ipxe_file` boot keys.
-- **Serve-stale is now on unless you turned it off.** Set
-  `serve_stale = false` to keep expired answers from being served.
+- **Serve-stale is on by default, but an upgraded node may keep it off.** If
+  `sable.toml` has `serve_stale = false`, which the 1.10.0 console wrote
+  whenever it saved settings, it stays off. To use it, turn on
+  **Enable Serve Stale** under **Settings → Cache**.
 - **`users.write` no longer reaches past its holder's own access.** Without
   full administrator access, its holder can't grant permissions they don't
   have, create administrators, or reset an administrator's password.
@@ -53,11 +55,14 @@ keep search engines and YouTube in their family-friendly modes.
 
 ### Faster answers from the cache
 
-- **Expired answers are served while Sable refreshes them.** A name whose TTL
-  just ran out no longer waits on a full lookup, and an upstream outage no
-  longer fails every expired name. (RFC 8767)
+- **Serve-stale is on by default.** When a refresh fails or takes longer than
+  **Max Wait** (1.8 seconds by default), Sable answers from the expired entry
+  and lets the refresh finish in the background. Entries stay usable for
+  three days after they expire. Upgraded nodes may need it turned on; see
+  above. (RFC 8767)
 - **Set Max Wait to 0 for optimistic answers.** Under **Settings → Cache**,
-  `0` answers every expired entry at once and refreshes it in the background.
+  `0` answers from an expired entry at once and refreshes it in the
+  background.
 
 ### Boot BIOS, UEFI and iPXE clients from one DHCP scope
 
