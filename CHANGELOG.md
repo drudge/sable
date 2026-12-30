@@ -19,9 +19,11 @@ keep search engines and YouTube in their family-friendly modes.
   PostgreSQL 15 and later. If you use `sslmode=verify-ca` without a root
   certificate, the server's certificate must now match its host name. To keep
   checking only the issuer, point `sslrootcert` at your CA's certificate.
-- **Upgrade every cluster node before using the new settings.** Older nodes
-  reject `[opnsense]`, `restricted_apps`, a `cache_stale_max_wait` of `0`, and
-  the `uefi_file`, `uefi_arm64_file` and `ipxe_file` boot keys.
+- **Upgrade every cluster node before using the new settings.** An older
+  replica ignores `[opnsense]`, `restricted_apps`, and the `uefi_file`,
+  `uefi_arm64_file` and `ipxe_file` boot keys, so it won't restrict those
+  apps or serve those boot files. With serve-stale on and a
+  `cache_stale_max_wait` of `0`, it stops applying changes from the primary.
 - **Serve-stale is on by default, but an upgraded node may keep it off.** If
   `sable.toml` has `serve_stale = false`, which the 1.10.0 console wrote
   whenever it saved settings, it stays off. To use it, turn on
