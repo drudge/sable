@@ -102,11 +102,13 @@ keep search engines and YouTube in their family-friendly modes.
   primary syncs.
 - Insights counted local-only names such as `.local` and `.invalid` as new
   places a device talks to.
-- On phones, a refused save covered **Save** and **Cancel**. Errors now show
-  at the top of the form, clear when you close it, and list each problem on
-  its own line.
-- DHCP ranges written as IPv4-mapped addresses were refused, and on a cluster
-  a range outside its subnet was reported several times.
+- On phones, a refused save covered **Save** and **Cancel**. In the DHCP
+  scope, reservation and import dialogs, rule sets and their schedules, alert
+  destinations and watches, the error now shows at the top of the form and
+  clears when you close it. A refused save that names several problems lists
+  each on its own line.
+- On a cluster, DHCP ranges written as IPv4-mapped addresses were refused,
+  and a range outside its subnet was reported several times.
 
 ### Under the hood
 
