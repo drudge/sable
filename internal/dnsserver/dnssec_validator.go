@@ -1233,6 +1233,11 @@ func provesNoData(records []dns.RR, name string, recordType uint16, optOut bool)
 			}
 		}
 	}
+	// A DS question alone may rest on an opt-out NSEC3 covering the next closer
+	// name (RFC 5155 section 8.6). .com answers for its unsigned names this way.
+	if optOut && recordType == dns.TypeDS && provesOptOutDelegation(records, name) {
+		return true
+	}
 	return provesWildcardNoData(records, name, recordType, optOut)
 }
 
