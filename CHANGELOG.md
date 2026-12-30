@@ -8,6 +8,103 @@ Create a passphrase-sealed application backup before upgrading and keep
 mixed-version cluster windows short. Cross-version restore and downgrade
 compatibility are not yet a published contract.
 
+## [1.11.0] - 2026-12-30
+
+Sable 1.11.0 names your devices from an OPNsense firewall and lets a rule set
+keep search engines and YouTube in their family-friendly modes.
+
+### Upgrading from 1.10.0
+
+- **Check your PostgreSQL server and connection.** Sable now supports
+  PostgreSQL 15 and later. If you use `sslmode=verify-ca` without a root
+  certificate, the server's certificate must now match its host name. To keep
+  checking only the issuer, point `sslrootcert` at your CA's certificate.
+- **Upgrade every cluster node before using the new settings.** Older nodes
+  reject `[opnsense]`, `restricted_apps`, a `cache_stale_max_wait` of `0`, and
+  the `uefi_file`, `uefi_arm64_file` and `ipxe_file` boot keys.
+- **Serve-stale is now on unless you turned it off.** Set
+  `serve_stale = false` to keep expired answers from being served.
+- **`users.write` no longer reaches past its holder's own access.** Without
+  full administrator access, its holder can't grant permissions they don't
+  have, create administrators, or reset an administrator's password.
+- **Replicas report forwarder stats once they're updated.** Until then, their
+  drawer on the primary says so.
+
+### Name your devices from OPNsense
+
+- **Sable can publish DNS names for devices on an OPNsense firewall.** Set it
+  up under **Integrations → OPNsense Host Sync**. Static mappings and active
+  leases from Dnsmasq or Kea become A, AAAA and PTR records. See the
+  [OPNsense guide](https://github.com/drudge/sable/blob/main/docs/guides/opnsense.md).
+- **Insights can use the firewall's names too**, with or without publishing
+  records.
+- **No API key? Use a Forwarder zone instead.** The
+  [reverse DNS guide](https://github.com/drudge/sable/blob/main/docs/guides/reverse-dns.md)
+  shows how to name clients from another router's DNS.
+
+### SafeSearch and YouTube Restricted Mode per rule set
+
+- **A rule set can restrict an app instead of blocking it.** In its **Apps**
+  list (formerly **Blocked Apps**), set Google, Bing and DuckDuckGo to
+  **SafeSearch** or YouTube to **Restricted Mode**. See the
+  [blocking guide](https://github.com/drudge/sable/blob/main/docs/guides/blocking.md).
+- **The query log and Check Domain show what happened.** A rewritten lookup
+  reads **Restricted by rule set**, with the rule set and the mode.
+
+### Faster answers from the cache
+
+- **Expired answers are served while Sable refreshes them.** A name whose TTL
+  just ran out no longer waits on a full lookup, and an upstream outage no
+  longer fails every expired name. (RFC 8767)
+- **Set Max Wait to 0 for optimistic answers.** Under **Settings → Cache**,
+  `0` answers every expired entry at once and refreshes it in the background.
+
+### Boot BIOS, UEFI and iPXE clients from one DHCP scope
+
+- **Set up PXE boot in the console.** **Boot Server** and **Boot Files** are
+  new under **Advanced Options** in the DHCP scope dialog. Existing boot
+  settings keep working.
+- **Each kind of client gets its own boot file.** Choose files for x64 UEFI,
+  ARM64 UEFI and iPXE, with a default for the rest. iPXE clients go straight
+  to your boot script instead of looping. See the
+  [DHCP guide](https://github.com/drudge/sable/blob/main/docs/guides/dhcp.md#network-boot).
+  (RFC 4578, RFC 3004)
+
+### See every node's forwarders from the primary
+
+- **The Cluster node drawer shows each node's forwarder stats**: status,
+  answered queries, latency, failures and recent errors. See the
+  [forwarding guide](https://github.com/drudge/sable/blob/main/docs/guides/forwarding.md#edit-the-list-and-see-how-each-forwarder-is-doing).
+
+### Fixes
+
+- Some names failed to resolve in recursive mode with QNAME Minimization on.
+  (RFC 9156)
+- DS lookups for unsigned names in signed zones that use opt-out returned
+  SERVFAIL. (RFC 5155)
+- Domains signed with RSA keys that have a large public exponent failed DNSSEC
+  validation. (RFC 3110)
+- Some empty replies failed instead of returning no records. (RFC 2308)
+- Names that keep failing are now retried less often. (RFC 9520)
+- A failed UniFi read could remove DNS records.
+- Devices lost their IPv6 reverse DNS records when UniFi briefly left out
+  their addresses. Sable now keeps them for 30 minutes.
+- Entering a wrong UniFi key replaced the one that worked.
+- A replica's UniFi card waited forever for a first sync. It now says the
+  primary syncs.
+- Insights counted local-only names such as `.local` and `.invalid` as new
+  places a device talks to.
+- On phones, a refused save covered **Save** and **Cancel**. Errors now show
+  at the top of the form, clear when you close it, and list each problem on
+  its own line.
+- DHCP ranges written as IPv4-mapped addresses were refused, and on a cluster
+  a range outside its subnet was reported several times.
+
+### Under the hood
+
+- Updated quic-go (0.67.0) and the PostgreSQL driver (5.14.0) for security
+  fixes (GHSA-w722-7wvf-5whx, GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+
 ## [1.11.0-beta.7] - 2026-12-28
 
 ### Upgrading from 1.11.0-beta.6

@@ -23,8 +23,13 @@ dsn = "data/sable.db"
 ```
 
 Use `driver = "postgres"` with a PostgreSQL connection string for the shared
-database backend. Database and administrative web-listener changes require a
-controlled restart. DNS listener changes hot-reload transactionally.
+database backend. Sable supports PostgreSQL 15 and later. With
+`sslmode=verify-ca` and no root certificate, Sable checks the server's
+certificate against the system roots and also checks that it matches the host
+name. To check only the issuer, point `sslrootcert` at your CA's certificate.
+
+Database and administrative web-listener changes require a controlled restart.
+DNS listener changes hot-reload transactionally.
 
 ## Encrypted DNS
 
